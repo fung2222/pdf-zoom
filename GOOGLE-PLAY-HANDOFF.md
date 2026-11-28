@@ -3,7 +3,7 @@
 > 文件更新：2026-11-27  
 > Repository：`fung2222/pdf-zoom`  
 > Web/PWA：<https://fung2222.github.io/pdf-zoom/>  
-> 目前基準：`main`，Service Worker cache `pdf-zoom-v19`  
+> 目前基準：`main`，Service Worker cache `pdf-zoom-v26`（渲染與效能的現況請睇 [HANDOVER.md](HANDOVER.md)） 
 > 狀態：PWA 核心閱讀體驗已可供實機測試；**尚未完成 Google Play Android 封裝及正式上架驗收**。
 
 ---
