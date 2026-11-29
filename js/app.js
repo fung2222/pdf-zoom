@@ -146,9 +146,8 @@ function zoomTo(nextS, clientX = cw / 2, clientY = ch / 2) {
 
 const MAX_DETAIL_PIXELS = 8 * 1024 * 1024;
 const MAX_DETAIL_DIMENSION = 8192;
-const MAX_PREVIEW_PIXELS = 8e5;
-const MAX_BUFFER_RATIO = 1.6;   // pan buffer: tile ≤ 1.6× visible per axis (stays inside pixel budget)
-const stats = { cancels: 0, gestureEndAt: 0, sharpAt: 0, sharpLatencyMs: 0, longTaskMax: 0 };
+const MAX_PREVIEW_PIXELS = 1.5e6;
+const stats = { cancels: 0, gestureEndAt: 0, sharpAt: 0, sharpLatencyMs: 0, longTaskMax: 0, cacheHits: 0 };
 try {
   new PerformanceObserver((list) => {
     for (const entry of list.getEntries()) {
@@ -167,10 +166,8 @@ detailLayer.id = 'detailLayer';
 detailLayer.style.cssText = 'position:absolute;inset:0;overflow:visible;pointer-events:none;transform-origin:0 0;will-change:transform;z-index:2;';
 stage.insertBefore(detailLayer, previewLayer.nextSibling);
 
-let detailState = null;
 let detailTask = null;
 let detailTimer = null;
-let detailRefineTimer = null;
 let detailGeneration = 0;
 
 function releaseFrame(frame) {
@@ -180,10 +177,10 @@ function releaseFrame(frame) {
 
 function clearRenderCaches() {
   cancelHiRender();
+  resetTiles();
   for (const frame of previewCache.values()) releaseFrame(frame);
   previewCache.clear();
   detailLayer.replaceChildren();
-  detailState = null;
   previewLayer.width = 1;
   previewLayer.height = 1;
   previewLayer.style.display = 'none';
@@ -196,12 +193,12 @@ function clearRenderCaches() {
 
 function cancelHiRender() {
   clearTimeout(detailTimer);
-  clearTimeout(detailRefineTimer);
-  detailRefineTimer = null;
   detailGeneration++;
-  if (detailTask) {
-    try { detailTask.cancel(); stats.cancels++; } catch {}
-    detailTask = null;
+  tileToken++;
+  cancelIdlePrefetch();
+  if (tileTask) {
+    try { tileTask.cancel(); stats.cancels++; } catch {}
+    tileTask = null;
   }
 }
 
@@ -243,7 +240,7 @@ async function ensurePreview(n) {
       (wasCurrentPage && (pageNum !== n || page !== currentPageRef))) return null;
   const vp1 = p.getViewport({ scale: 1 });
   const pw = vp1.width, ph = vp1.height;
-  const targetWidth = Math.min(760, Math.max(480, cw * 0.9));
+  const targetWidth = Math.min(1400, Math.max(1000, cw * 2.2));
   const ps = Math.min(targetWidth / pw, Math.sqrt(MAX_PREVIEW_PIXELS / (pw * ph)));
   const vp = p.getViewport({ scale: ps });
   const off = document.createElement('canvas');
@@ -283,39 +280,271 @@ function blitFrame(frame) {
   applyTransient();
 }
 
-function detailAreaCovers(visible, bucket) {
-  if (!detailState || Math.abs(detailState.scale - bucket) > 0.0001) return false;
-  const d = detailState;
-  const pageViewport = page.getViewport({ scale: 1 });
-  const right = d.x + d.w, bottom = d.y + d.h;
-  if (visible.x0 < d.x || visible.y0 < d.y ||
-      visible.x0 + visible.w > right || visible.y0 + visible.h > bottom) return false;
-  const leftPad = visible.x0 - d.x;
-  const rightPad = right - (visible.x0 + visible.w);
-  const topPad = visible.y0 - d.y;
-  const bottomPad = bottom - (visible.y0 + visible.h);
-  // At a physical page edge no extra margin is needed on that side.
-  const leftReady = d.x <= 0 || leftPad > visible.w * 0.5;
-  const rightReady = right >= pageViewport.width || rightPad > visible.w * 0.5;
-  const topReady = d.y <= 0 || topPad > visible.h * 0.5;
-  const bottomReady = bottom >= pageViewport.height || bottomPad > visible.h * 0.5;
-  return leftReady && rightReady && topReady && bottomReady;
+/* ---------------- detail layer: fixed 1024px tile grid ---------------- */
+//
+// Every sharp canvas is one fixed 1024×1024 device-pixel cell of the page
+// (≈1MP ≈4MB). A drag only paints the cells that scroll into view; cells that
+// are already on screen stay exactly where they are. That is what makes
+// panning back free, and the pixel budget no longer grows with gesture length.
+
+const TILE_PX = 1024;                    // device px per cell edge
+const TILE_BLEED_PX = 2;                 // paint a hair past the edge to hide seams
+const MAX_TILE_CACHE_PIXELS = 16 * 1024 * 1024;   // ≈16 cells ≈64MB, same budget as before
+
+const tiles = new Map();      // key → cell record; insertion order doubles as LRU
+let tilePixels = 0;
+let tileBucket = 0;           // zoom bucket the grid was built for
+let tileToken = 0;            // bumped whenever queued work is stale
+let tileTask = null;          // current PDF.js render task
+let idleHandle = 0;
+let idleKind = 'idle';
+let panDir = { x: 0, y: 0 };  // last gesture direction, CSS px
+
+function tileGeom(bucket) {
+  const pxPerPt = bucket * DPR();
+  return { pxPerPt, tilePt: TILE_PX / pxPerPt };
 }
 
-function detailContainsVisible(visible, bucket) {
-  if (!detailState || Math.abs(detailState.scale - bucket) > 0.0001) return false;
-  const d = detailState;
-  return visible.x0 >= d.x && visible.y0 >= d.y &&
-    visible.x0 + visible.w <= d.x + d.w &&
-    visible.y0 + visible.h <= d.y + d.h;
+function tileKeyOf(bucket, i, j) {
+  return bucket.toFixed(6) + ':' + i + ':' + j;
 }
 
-function scheduleDetailRefine() {
-  clearTimeout(detailRefineTimer);
-  detailRefineTimer = setTimeout(() => {
-    detailRefineTimer = null;
-    if (!gestureActive) renderDetail({ buffered: true, showLoading: false }).catch(err => console.warn(err));
-  }, 80);
+function dropTile(tile) {
+  if (!tile) return;
+  const cv = tile.canvas;
+  if (cv) {
+    if (cv.parentNode) cv.parentNode.removeChild(cv);
+    try { cv.width = 0; cv.height = 0; } catch {}
+  }
+  if (tiles.get(tile.key) === tile) tiles.delete(tile.key);
+  tilePixels -= tile.pixels || 0;
+  if (tilePixels < 0) tilePixels = 0;
+}
+
+function cancelIdlePrefetch() {
+  if (!idleHandle) return;
+  if (idleKind === 'idle' && window.cancelIdleCallback) window.cancelIdleCallback(idleHandle);
+  else clearTimeout(idleHandle);
+  idleHandle = 0;
+}
+
+function resetTiles() {
+  tileToken++;
+  if (tileTask) { try { tileTask.cancel(); } catch {} tileTask = null; }
+  cancelIdlePrefetch();
+  for (const tile of [...tiles.values()]) dropTile(tile);
+  tiles.clear();
+  tilePixels = 0;
+  tileBucket = 0;
+}
+
+function keepTile(tile) {          // LRU touch: newest last
+  tiles.delete(tile.key);
+  tiles.set(tile.key, tile);
+}
+
+function evictTiles(protectedKeys) {
+  if (tilePixels <= MAX_TILE_CACHE_PIXELS) return;
+  for (const tile of [...tiles.values()]) {
+    if (tilePixels <= MAX_TILE_CACHE_PIXELS) break;
+    if (protectedKeys && protectedKeys.has(tile.key)) continue;
+    dropTile(tile);
+  }
+}
+
+function visibleRect(pageW, pageH) {
+  const raw = viewPts();
+  const x0 = Math.max(0, Math.min(pageW, raw.x0));
+  const y0 = Math.max(0, Math.min(pageH, raw.y0));
+  const x1 = Math.min(pageW, Math.max(x0 + 1, raw.x0 + raw.w));
+  const y1 = Math.min(pageH, Math.max(y0 + 1, raw.y0 + raw.h));
+  return { x0, y0, w: x1 - x0, h: y1 - y0 };
+}
+
+// Cells needed to cover `visible`, nearest-to-centre first so the area under
+// the user's eyes is painted before the edges.
+function cellsFor(visible, bucket, pageW, pageH) {
+  const { pxPerPt, tilePt } = tileGeom(bucket);
+  const bleed = TILE_BLEED_PX / pxPerPt;
+  const cx = visible.x0 + visible.w / 2;
+  const cy = visible.y0 + visible.h / 2;
+  const i0 = Math.max(0, Math.floor(visible.x0 / tilePt));
+  const i1 = Math.max(i0, Math.floor((visible.x0 + visible.w - 1e-3) / tilePt));
+  const j0 = Math.max(0, Math.floor(visible.y0 / tilePt));
+  const j1 = Math.max(j0, Math.floor((visible.y0 + visible.h - 1e-3) / tilePt));
+  const out = [];
+  for (let j = j0; j <= j1; j++) {
+    for (let i = i0; i <= i1; i++) {
+      const x = i * tilePt;
+      const y = j * tilePt;
+      if (x >= pageW - 1e-3 || y >= pageH - 1e-3) continue;
+      const w = Math.min(tilePt + bleed, pageW - x);
+      const h = Math.min(tilePt + bleed, pageH - y);
+      out.push({
+        key: tileKeyOf(bucket, i, j), i, j, x, y, w, h, bucket, pxPerPt,
+        dist: Math.hypot(x + w / 2 - cx, y + h / 2 - cy),
+      });
+    }
+  }
+  out.sort((a, b) => a.dist - b.dist);
+  return out;
+}
+
+async function paintCell(cell, ctx, quality) {
+  const scale = cell.pxPerPt * quality;
+  let pixelW = Math.max(1, Math.ceil(cell.w * scale));
+  let pixelH = Math.max(1, Math.ceil(cell.h * scale));
+  // Safety net: a cell must never grow past the single-canvas budget.
+  const cap = Math.sqrt(MAX_DETAIL_PIXELS / (pixelW * pixelH));
+  if (cap < 1) { pixelW = Math.max(1, Math.floor(pixelW * cap)); pixelH = Math.max(1, Math.floor(pixelH * cap)); }
+  if (pixelW > MAX_DETAIL_DIMENSION || pixelH > MAX_DETAIL_DIMENSION) return null;
+
+  const cv = document.createElement('canvas');
+  cv.className = 'detail-canvas';
+  cv.width = pixelW;
+  cv.height = pixelH;
+  cv.style.cssText = 'position:absolute;max-width:none;max-height:none;' +
+    'left:' + cell.x + 'px;top:' + cell.y + 'px;' +
+    'width:' + (pixelW / scale) + 'px;height:' + (pixelH / scale) + 'px;' +
+    'z-index:' + (cell.i * 4096 + cell.j + 1) + ';';
+
+  const viewport = ctx.pageRef.getViewport({ scale });
+  let task;
+  try {
+    task = ctx.pageRef.render({
+      canvasContext: cv.getContext('2d', { alpha: false }),
+      viewport,
+      transform: [1, 0, 0, 1, -cell.x * scale, -cell.y * scale],
+      intent: 'display',
+    });
+  } catch (err) {
+    cv.width = 0; cv.height = 0;
+    return null;
+  }
+  ctx.task = task;
+  tileTask = task;
+  try {
+    await task.promise;
+  } catch (err) {
+    cv.width = 0; cv.height = 0;
+    if (err && err.name !== 'RenderingCancelledException') console.warn('tile render failed', err);
+    return null;
+  } finally {
+    if (tileTask === task) tileTask = null;
+  }
+  if (ctx.token !== tileToken || ctx.pageRef !== page || ctx.generation !== documentGeneration) {
+    cv.width = 0; cv.height = 0;
+    return null;
+  }
+  return cv;
+}
+
+function registerCell(cell, cv, quality) {
+  const old = tiles.get(cell.key);
+  if (old && old.canvas !== cv) dropTile(old);
+  detailLayer.appendChild(cv);
+  const pixels = cv.width * cv.height;
+  const tile = {
+    key: cell.key, i: cell.i, j: cell.j, bucket: cell.bucket,
+    canvas: cv, pixels, quality, pxPerPt: cv.width / cell.w,
+  };
+  tiles.set(cell.key, tile);
+  tilePixels += pixels;
+  return tile;
+}
+
+// Cells the current viewport still needs. Exposed for the smoke test and the
+// on-device diagnostic so "is anything blank?" has a number, not a guess.
+function missingCells() {
+  if (!pdf || !page) return [];
+  const vp = page.getViewport({ scale: 1 });
+  const bucket = quantizedScale();
+  const cells = cellsFor(visibleRect(vp.width, vp.height), bucket, vp.width, vp.height);
+  if (Math.abs(bucket - tileBucket) > 1e-4) return cells;
+  return cells.filter((c) => { const t = tiles.get(c.key); return !t || t.quality < 0.999; });
+}
+
+function noteFirstSharp(buffered, ctx, sharp) {  if (buffered) return;
+  if (ctx.firstShown) return;
+  ctx.firstShown = true;
+  stats.sharpAt = performance.now();
+  if (stats.gestureEndAt) {
+    stats.sharpLatencyMs = Math.round(stats.sharpAt - stats.gestureEndAt);
+    stats.gestureEndAt = 0;
+  }
+  if (sharp) lastVisibleRenderMs = Math.round(stats.sharpAt - ctx.started);
+}
+
+function prefetchCell(pageW, pageH) {
+  if (!pdf || !page || gestureActive) return null;
+  if (!panDir.x && !panDir.y) return null;
+  const bucket = quantizedScale();
+  if (Math.abs(bucket - tileBucket) > 1e-4) return null;
+  const { pxPerPt, tilePt } = tileGeom(bucket);
+  const visible = visibleRect(pageW, pageH);
+  const i0 = Math.floor(visible.x0 / tilePt);
+  const i1 = Math.floor((visible.x0 + visible.w) / tilePt);
+  const j0 = Math.floor(visible.y0 / tilePt);
+  const j1 = Math.floor((visible.y0 + visible.h) / tilePt);
+  const midI = Math.round((i0 + i1) / 2);
+  const midJ = Math.round((j0 + j1) / 2);
+  let i = midI, j = midJ;
+  if (Math.abs(panDir.x) >= Math.abs(panDir.y)) {
+    // Finger moved right → new page area appears on the left.
+    i = panDir.x > 0 ? i0 - 1 : i1 + 1;
+  } else {
+    j = panDir.y > 0 ? j0 - 1 : j1 + 1;
+  }
+  if (i < 0 || j < 0) return null;
+  const x = i * tilePt, y = j * tilePt;
+  if (x >= pageW - 1e-3 || y >= pageH - 1e-3) return null;
+  const key = tileKeyOf(bucket, i, j);
+  if (tiles.has(key)) return null;
+  const bleed = TILE_BLEED_PX / pxPerPt;
+  return {
+    key, i, j, x, y, bucket, pxPerPt,
+    w: Math.min(tilePt + bleed, pageW - x),
+    h: Math.min(tilePt + bleed, pageH - y),
+  };
+}
+
+function scheduleIdlePrefetch(pageW, pageH) {
+  if (idleHandle || gestureActive || tileTask) return;
+  const run = () => {
+    idleHandle = 0;
+    if (!pdf || !page || gestureActive || tileTask) return;
+    const cell = prefetchCell(pageW, pageH);
+    if (!cell) return;
+    // Prefetching is allowed to retire the least recently used off-screen cell,
+    // never one the current viewport is showing.
+    if (tilePixels + TILE_PX * TILE_PX > MAX_TILE_CACHE_PIXELS) {
+      const keep = new Set(cellsFor(visibleRect(pageW, pageH), cell.bucket, pageW, pageH).map((c) => c.key));
+      for (const tile of [...tiles.values()]) {
+        if (tilePixels + TILE_PX * TILE_PX <= MAX_TILE_CACHE_PIXELS) break;
+        if (keep.has(tile.key)) continue;
+        dropTile(tile);
+      }
+    }
+    const ctx = {
+      token: tileToken, pageRef: page, generation: documentGeneration,
+      pageW, pageH, started: performance.now(), firstShown: false, buffered: true,
+    };
+    paintCell(cell, ctx, 1).then((cv) => {
+      if (!cv) return;
+      registerCell(cell, cv, 1);
+      const keep = new Set(cellsFor(visibleRect(pageW, pageH), cell.bucket, pageW, pageH).map((c) => c.key));
+      evictTiles(keep);
+      stats.prefetch = (stats.prefetch || 0) + 1;
+      scheduleIdlePrefetch(pageW, pageH);
+    }).catch(() => {});
+  };
+  if (window.requestIdleCallback) {
+    idleKind = 'idle';
+    idleHandle = window.requestIdleCallback(run, { timeout: 600 });
+  } else {
+    idleKind = 'timeout';
+    idleHandle = setTimeout(run, 180);
+  }
 }
 
 async function renderDetail({ buffered = false, showLoading = true } = {}) {
@@ -324,134 +553,80 @@ async function renderDetail({ buffered = false, showLoading = true } = {}) {
   const pageRef = page;
   const pageNo = pageNum;
   const generation = documentGeneration;
-  const pageViewport = pageRef.getViewport({ scale: 1 });
-  const pageW = pageViewport.width, pageH = pageViewport.height;
+  const vp1 = pageRef.getViewport({ scale: 1 });
+  const pageW = vp1.width, pageH = vp1.height;
   const bucket = quantizedScale();
-  const rawVisible = viewPts();
-  const visible = {
-    x0: Math.max(0, Math.min(pageW, rawVisible.x0)),
-    y0: Math.max(0, Math.min(pageH, rawVisible.y0)),
-    w: Math.max(1, Math.min(pageW, rawVisible.x0 + rawVisible.w) - Math.max(0, rawVisible.x0)),
-    h: Math.max(1, Math.min(pageH, rawVisible.y0 + rawVisible.h) - Math.max(0, rawVisible.y0)),
-  };
 
-  const alreadyVisible = detailContainsVisible(visible, bucket);
-  if (buffered ? detailAreaCovers(visible, bucket) : alreadyVisible) {
-    if (!buffered && !detailAreaCovers(visible, bucket)) scheduleDetailRefine();
+  if (Math.abs(bucket - tileBucket) > 1e-4) {
+    // A new zoom level means a new pixel grid: the old cells cannot be reused.
+    resetTiles();
+    tileBucket = bucket;
+  }
+
+  const visible = visibleRect(pageW, pageH);
+  const cells = cellsFor(visible, bucket, pageW, pageH);
+  const protectedKeys = new Set(cells.map((c) => c.key));
+  const missing = [];
+  for (const cell of cells) {
+    const tile = tiles.get(cell.key);
+    if (tile && tile.quality >= 0.999) {
+      if (!buffered) { keepTile(tile); stats.cacheHits++; }
+    } else {
+      // A half-resolution stand-in still counts as missing: it gets upgraded.
+      if (tile && !buffered) stats.cacheHits++;
+      missing.push(cell);
+    }
+  }
+  if (!missing.length) {
+    if (!buffered) scheduleIdlePrefetch(pageW, pageH);
     return;
   }
 
-  // First paint only the visible viewport for a fast sharp result.
-  // Then grow the pan buffer, but never past what the pixel budget can hold at
-  // full screen resolution: padding further used to render below s*DPR and
-  // replace a sharp canvas with a blurrier one.
-  const dpr = DPR();
-  const visiblePx = Math.max(1, visible.w * visible.h * bucket * bucket * dpr * dpr);
-  const bufferRatio = buffered
-    ? Math.min(MAX_BUFFER_RATIO, Math.max(1, Math.sqrt(MAX_DETAIL_PIXELS / visiblePx)))
-    : 1;
-  const padX = visible.w * (bufferRatio - 1) / 2;
-  const padY = visible.h * (bufferRatio - 1) / 2;
-  const x0 = Math.max(0, visible.x0 - padX);
-  const y0 = Math.max(0, visible.y0 - padY);
-  const x1 = Math.min(pageW, visible.x0 + visible.w + padX);
-  const y1 = Math.min(pageH, visible.y0 + visible.h + padY);
-  const tileW = Math.max(1, x1 - x0);
-  const tileH = Math.max(1, y1 - y0);
-
-  const token = ++detailGeneration;
-  if (detailTask) {
-    try { detailTask.cancel(); } catch {}
-    detailTask = null;
-  }
+  const token = ++tileToken;
+  if (tileTask) { try { tileTask.cancel(); stats.cancels++; } catch {} tileTask = null; }
   if (showLoading) beginLoading('正在載入高清畫面');
-
-  const started = performance.now();
-  let nextCanvas = null;
-  let renderedOk = false;
+  const ctx = {
+    token, pageRef, pageNo, generation, pageW, pageH, bucket,
+    started: performance.now(), firstShown: false, buffered,
+  };
   try {
-    const baseScale = bucket * dpr;
-    let outputScale = Math.min(1,
-      Math.sqrt(MAX_DETAIL_PIXELS / Math.max(1, tileW * tileH * baseScale * baseScale)),
-      MAX_DETAIL_DIMENSION / Math.max(1, tileW * baseScale),
-      MAX_DETAIL_DIMENSION / Math.max(1, tileH * baseScale));
-    outputScale = Math.max(0.001, outputScale);
-    const renderScale = baseScale * outputScale;
-
-    const pixelW = Math.max(1, Math.ceil(tileW * renderScale));
-    const pixelH = Math.max(1, Math.ceil(tileH * renderScale));
-    nextCanvas = document.createElement('canvas');
-    nextCanvas.className = 'detail-canvas';
-    nextCanvas.width = pixelW;
-    nextCanvas.height = pixelH;
-    nextCanvas.style.cssText =
-      `position:absolute;left:${x0}px;top:${y0}px;width:${tileW}px;height:${tileH}px;max-width:none;max-height:none;`;
-
-    const viewport = pageRef.getViewport({ scale: renderScale });
-    const task = pageRef.render({
-      canvasContext: nextCanvas.getContext('2d', { alpha: false }),
-      viewport,
-      transform: [1, 0, 0, 1, -x0 * renderScale, -y0 * renderScale],
-      intent: 'display',
-    });
-    detailTask = task;
-    await task.promise;
-
-    if (token !== detailGeneration || doc !== pdf || pageRef !== page ||
-        pageNo !== pageNum || generation !== documentGeneration) {
-      nextCanvas.width = 0;
-      nextCanvas.height = 0;
-      return;
-    }
-
-    const previousCanvas = detailState && detailState.canvas;
-    const newPxPerPt = pixelW / tileW;
-    const oldPxPerPt = detailState && detailState.pxPerPt ? detailState.pxPerPt : 0;
-    if (detailState && Math.abs(detailState.scale - bucket) < 0.0001 &&
-        oldPxPerPt > newPxPerPt * 1.01 && detailContainsVisible(visible, bucket)) {
-      // What is already on screen is sharper than this pass: keep it.
-      nextCanvas.width = 0;
-      nextCanvas.height = 0;
-      return;
-    }
-    detailLayer.replaceChildren(nextCanvas);
-    if (previousCanvas && previousCanvas !== nextCanvas) {
-      previousCanvas.width = 0;
-      previousCanvas.height = 0;
-    }
-    detailState = { canvas: nextCanvas, x: x0, y: y0, w: tileW, h: tileH, scale: bucket, pxPerPt: newPxPerPt };
-    lastRenderMs = Math.round(performance.now() - started);
-    if (buffered) lastRefineRenderMs = lastRenderMs;
-    else {
-      lastVisibleRenderMs = lastRenderMs;
-      lastRefineRenderMs = 0;
-      stats.sharpAt = performance.now();
-      if (stats.gestureEndAt) {
-        stats.sharpLatencyMs = Math.round(stats.sharpAt - stats.gestureEndAt);
-        stats.gestureEndAt = 0;
+    let painted = 0;
+    for (const cell of missing) {
+      if (token !== tileToken || gestureActive) break;
+      const have = tiles.get(cell.key);
+      if (have && have.quality >= 0.999) continue;
+      if (!painted && !buffered) {
+        // Cold start / brand-new area: a 512px stand-in lands while the sharp
+        // cell is still drawing (2× blur, not the old whole-page smear).
+        const quick = await paintCell(cell, ctx, 0.5);
+        if (quick) {
+          registerCell(cell, quick, 0.5);
+          stats.placeholders = (stats.placeholders || 0) + 1;
+          noteFirstSharp(buffered, ctx, false);
+          painted = 1;
+        }
+        if (token !== tileToken || gestureActive) break;
+      }
+      const sharp = await paintCell(cell, ctx, 1);
+      if (sharp) {
+        registerCell(cell, sharp, 1);
+        noteFirstSharp(buffered, ctx, true);
+        painted++;
       }
     }
-    applyTransient();
-    renderedOk = true;
-  } catch (err) {
-    if (nextCanvas) { nextCanvas.width = 0; nextCanvas.height = 0; }
-    if (err && err.name !== 'RenderingCancelledException') {
-      console.warn('Tiled detail render failed', err);
-    }
   } finally {
-    if (detailTask && token === detailGeneration) detailTask = null;
+    evictTiles(protectedKeys);
     if (showLoading) endLoading();
-    if (!buffered && renderedOk && token === detailGeneration &&
-        doc === pdf && pageRef === page && pageNo === pageNum && !gestureActive) {
-      scheduleDetailRefine();
-    }
+  }
+  if (token === tileToken) {
+    lastRenderMs = Math.round(performance.now() - ctx.started);
+    if (!buffered) lastRefineRenderMs = 0; else lastRefineRenderMs = lastRenderMs;
+    scheduleIdlePrefetch(pageW, pageH);
   }
 }
 
 function scheduleDetailRender(immediate = false) {
   clearTimeout(detailTimer);
-  clearTimeout(detailRefineTimer);
-  detailRefineTimer = null;
   if (gestureActive) return;
   const delay = immediate ? 0 : 120;
   detailTimer = setTimeout(() => renderDetail().catch(err => console.warn(err)), delay);
@@ -560,6 +735,7 @@ stage.addEventListener('pointermove', (e) => {
     const dx = e.clientX - dragStart.x, dy = e.clientY - dragStart.y;
     moved = Math.max(moved, Math.hypot(dx, dy));
     // The drawing must follow the finger.
+    panDir = { x: dx, y: dy };
     tx = dragStart.tx + dx;
     ty = dragStart.ty + dy;
     clampView();
@@ -711,12 +887,8 @@ async function loadPage(n, { keepView = true } = {}) {
   if (doc !== pdf || generation !== documentGeneration || requestId !== pageRequestId) return;
   page = nextPage;
   pageNum = n;
-  if (detailState && detailState.canvas) {
-    detailState.canvas.width = 0;
-    detailState.canvas.height = 0;
-  }
+  resetTiles();
   detailLayer.replaceChildren();
-  detailState = null;
   if (!keepView) { fitWidth(); }
   else { fitWidth(true); }
   let prev = previewCache.get(n);
@@ -788,25 +960,42 @@ window.addEventListener('keydown', (e) => {
 /* debug/automation hook (harmless in production) */
 window.__pz = {
   state: () => ({ s, tx, ty, fitScale, pageNum, pageCount, cw, ch }),
-  pan: (dx, dy) => { tx -= dx; ty -= dy; clampView(); render(); },
+  pan: (dx, dy) => { panDir = { x: dx, y: dy }; tx -= dx; ty -= dy; clampView(); render(); },
   zoomAt, fit: () => { fitWidth(); render(); }, nextPage, prevPage,
   perf: () => {
-    const canvases = detailLayer.querySelectorAll('canvas');
+    const canvases = [...detailLayer.querySelectorAll('canvas')];
     let mpx = 0;
     canvases.forEach((c) => { mpx += (c.width * c.height) / 1e6; });
-    const needed = detailState ? detailState.scale * DPR() : 0;
+    const needed = quantizedScale() * DPR();
+    let sharpness = 0;
+    if (page) {
+      const v = viewPts();
+      const cx = v.x0 + v.w / 2, cy = v.y0 + v.h / 2;
+      for (const t of tiles.values()) {
+        if (t.quality < 0.9) continue;
+        const { tilePt } = tileGeom(t.bucket);
+        if (cx >= t.i * tilePt && cx <= (t.i + 1) * tilePt &&
+            cy >= t.j * tilePt && cy <= (t.j + 1) * tilePt) {
+          sharpness = Math.max(sharpness, t.pxPerPt / needed);
+        }
+      }
+    }
     return {
-      detailReady: !!detailState,
-      detailScale: detailState ? +detailState.scale.toFixed(3) : 0,
+      detailReady: tiles.size > 0,
+      detailScale: tileBucket ? +tileBucket.toFixed(3) : 0,
       previews: previewCache.size,
       lastRenderMs, lastVisibleRenderMs, lastRefineRenderMs,
-      canvasPx: detailState ? detailState.canvas.width + 'x' + detailState.canvas.height : null,
+      tileCount: tiles.size,
       detailMpx: +mpx.toFixed(2),
       detailCanvases: canvases.length,
-      sharpness: detailState && needed ? +((detailState.pxPerPt || 0) / needed).toFixed(2) : 0,
+      sharpness: +sharpness.toFixed(2),
       sharpLatencyMs: stats.sharpLatencyMs,
       cancels: stats.cancels,
       longTaskMaxMs: stats.longTaskMax,
+      cacheHits: stats.cacheHits,
+      tileCacheMpx: +(tilePixels / 1e6).toFixed(2),
+      placeholders: stats.placeholders || 0,
+      prefetch: stats.prefetch || 0,
     };
   },
   benchReset: () => {
@@ -819,7 +1008,24 @@ window.__pz = {
   zoomTo: (target) => { zoomTo(target); render(); },
 
   prime: () => render(),
-  dbg: { render, page: () => page, previews: () => [...previewCache.keys()] },
+  dbg: { render, page: () => page, previews: () => [...previewCache.keys()],
+    tiles: () => [...tiles.values()].map((t) => ({
+      i: t.i, j: t.j, scale: +t.bucket.toFixed(3), q: t.quality,
+      mpx: +(t.pixels / 1e6).toFixed(2),
+      css: (+t.canvas.style.left.replace('px', '')).toFixed(0) + ',' + (+t.canvas.style.top.replace('px', '')).toFixed(0),
+    })),
+    missing: () => missingCells().length,
+    coverage: () => {
+      const miss = missingCells();
+      if (!miss.length) return 1;
+      const need = cellsFor(visibleRect(page.getViewport({ scale: 1 }).width, page.getViewport({ scale: 1 }).height),
+        quantizedScale(), page.getViewport({ scale: 1 }).width, page.getViewport({ scale: 1 }).height);
+      const total = need.reduce((a, c) => a + c.w * c.h, 0) || 1;
+      const gone = miss.reduce((a, c) => a + c.w * c.h, 0);
+      return +((1 - gone / total).toFixed(3));
+    },
+    visible: () => { const v = viewPts(); return { x0: +v.x0.toFixed(1), y0: +v.y0.toFixed(1), w: +v.w.toFixed(1), h: +v.h.toFixed(1) }; },
+  },
 };
 
 /* drag & drop (desktop) */
