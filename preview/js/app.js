@@ -160,6 +160,9 @@ const LOW_MEMORY = (navigator.deviceMemory || 4) < 4;
 const MAX_DETAIL_PIXELS = (LOW_MEMORY ? 6 : 8) * 1024 * 1024;
 const MAX_DETAIL_DIMENSION = 8192;
 const MAX_PREVIEW_PIXELS = LOW_MEMORY ? 1e6 : 1.5e6;
+// One whole-page render pass, measured on the preview: our proxy for how heavy
+// this drawing is. Reset per document.
+let pageRenderCostMs = 0;
 const stats = { cancels: 0, gestureEndAt: 0, sharpAt: 0, sharpLatencyMs: 0, longTaskMax: 0, cacheHits: 0 };
 try {
   new PerformanceObserver((list) => {
@@ -270,7 +273,10 @@ async function ensurePreview(n) {
   off.width = Math.max(1, Math.round(vp.width));
   off.height = Math.max(1, Math.round(vp.height));
   try {
+    const t0 = performance.now();
     await p.render({ canvasContext: off.getContext('2d'), viewport: vp }).promise;
+    // Timing one whole-page pass tells us how heavy this drawing is.
+    pageRenderCostMs = Math.round(performance.now() - t0);
   } catch (err) {
     off.width = 0; off.height = 0;
     if (err && err.name !== 'RenderingCancelledException') throw err;
@@ -310,7 +316,13 @@ function blitFrame(frame) {
 // are already on screen stay exactly where they are. That is what makes
 // panning back free, and the pixel budget no longer grows with gesture length.
 
-const TILE_PX = 1024;                    // device px per cell edge
+// Cell edge in device px. Each cell render replays the whole page operator
+// list, so what costs time is the NUMBER of cells, not their pixels: a heavy
+// drawing gets 1536 cells so one screen needs 1–2 renders instead of 6.
+let TILE_PX = 1024;
+function chooseTilePx() {
+  return pageRenderCostMs >= 90 ? 1536 : 1024;
+}
 const TILE_BLEED_PX = 2;                 // paint a hair past the edge to hide seams
 const MAX_TILE_CACHE_PIXELS = (LOW_MEMORY ? 8 : 16) * 1024 * 1024;   // ≈8/16 cells ≈32/64MB
 
@@ -645,6 +657,9 @@ async function renderDetail({ buffered = false, showLoading = true } = {}) {
   const pageW = vp1.width, pageH = vp1.height;
   const bucket = quantizedScale();
 
+  const wantPx = chooseTilePx();
+  if (wantPx !== TILE_PX) { TILE_PX = wantPx; resetTiles(); }
+
   if (Math.abs(bucket - tileBucket) > 1e-4) {
     // A new zoom level means a new pixel grid: the old cells cannot be reused.
     resetTiles();
@@ -680,8 +695,20 @@ async function renderDetail({ buffered = false, showLoading = true } = {}) {
   // One cheap half-resolution pass over everything that is missing, so a fresh
   // area shows real content (2× blur) instead of the whole-page preview while
   // the sharp cells are still queued.
+  // The overlay costs one extra full operator-list walk, so only spend it when
+  // the page preview is much blurrier than the target and most of the screen is
+  // actually missing (opening / zooming, not a small pan strip).
+  let missingArea = 0;
+  let visibleArea = 0;
+  for (const cell of missing) missingArea += cell.w * cell.h;
+  for (const cell of cells) visibleArea += cell.w * cell.h;
+  const previewFrame = previewCache.get(pageNo);
+  const previewS = previewFrame && previewFrame.s ? previewFrame.s : 0;
+  const previewBlur = previewS ? (bucket * DPR()) / previewS : 99;
+  const worthOverlay = previewBlur > 3 && missingArea > visibleArea * 0.5;
+
   let overlay = null;
-  if (!buffered && missing.length > 1) {
+  if (!buffered && missing.length > 1 && worthOverlay) {
     overlay = await paintCoarseOverlay(missing, ctx);
     if (ctx.firstShown === false && overlay) {
       ctx.firstShown = true;
@@ -928,6 +955,7 @@ stage.addEventListener('wheel', (e) => {
 
 async function openPdf(data, name, existingFileId = null) {
   const openId = ++documentGeneration;
+  pageRenderCostMs = 0;
   currentFileId = null;
   pageRequestId++;
   primeGeneration++;
@@ -1350,6 +1378,8 @@ async function showBuildInfo() {
   const el = document.getElementById('buildInfo');
   if (!el || buildInfoShown) return;
   buildInfoShown = true;
+  watchLongPress(el);
+  watchLongPress(zoomLabel);
   let sw = '';
   let hash = '';
   try {
@@ -1370,6 +1400,46 @@ async function showBuildInfo() {
   if (!parts.length) return;
   el.textContent = parts.join(' · ');
   el.hidden = false;
+}
+
+/* ---------------- on-device diagnostics ---------------- */
+
+// Long-press the version line (or the zoom percentage) for 1.2s: a small panel
+// shows what the phone is actually doing, no cable or console needed.
+let perfPanel = null;
+let perfTimer = null;
+function togglePerfPanel() {
+  if (perfPanel) {
+    perfPanel.remove();
+    perfPanel = null;
+    clearInterval(perfTimer);
+    return;
+  }
+  perfPanel = document.createElement('pre');
+  perfPanel.style.cssText = 'position:fixed;left:8px;bottom:10px;z-index:99;max-width:74vw;' +
+    'margin:0;padding:8px 10px;border-radius:8px;background:rgba(0,0,0,.8);color:#8f8;' +
+    'font:11px/1.45 ui-monospace,monospace;white-space:pre-wrap;pointer-events:none;';
+  document.body.appendChild(perfPanel);
+  perfTimer = setInterval(() => {
+    if (!perfPanel || !window.__pz) return;
+    const p = __pz.perf();
+    perfPanel.textContent = [
+      `${TILE_PX}px  頁成本 ${pageRenderCostMs}ms`,
+      `格數 ${p.tileCount}  ${p.tileCacheMpx}MP  清晰 ${p.sharpness}`,
+      `延遲 ${p.sharpLatencyMs}ms  命中 ${p.cacheHits}  重試 ${p.reducedPasses}`,
+      `長任務 ${p.longTaskMaxMs}ms  低階機 ${p.lowMemory}`,
+    ].join('\n');
+  }, 500);
+}
+function watchLongPress(el) {
+  if (!el) return;
+  let timer = null;
+  const start = () => { clearTimeout(timer); timer = setTimeout(togglePerfPanel, 1200); };
+  const stop = () => clearTimeout(timer);
+  el.addEventListener('pointerdown', start);
+  el.addEventListener('pointerup', stop);
+  el.addEventListener('pointercancel', stop);
+  el.addEventListener('pointerleave', stop);
 }
 
 /* ---------------- share target ---------------- */
