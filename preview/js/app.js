@@ -280,7 +280,7 @@ function blitFrame(frame) {
   applyTransient();
 }
 
-﻿/* ---------------- detail layer: fixed 1024px tile grid ---------------- */
+/* ---------------- detail layer: fixed 1024px tile grid ---------------- */
 //
 // Every sharp canvas is one fixed 1024×1024 device-pixel cell of the page
 // (≈1MP ≈4MB). A drag only paints the cells that scroll into view; cells that
@@ -510,12 +510,21 @@ function prefetchCell(pageW, pageH) {
 
 function scheduleIdlePrefetch(pageW, pageH) {
   if (idleHandle || gestureActive || tileTask) return;
-  if (tilePixels + TILE_PX * TILE_PX > MAX_TILE_CACHE_PIXELS) return;
   const run = () => {
     idleHandle = 0;
     if (!pdf || !page || gestureActive || tileTask) return;
     const cell = prefetchCell(pageW, pageH);
     if (!cell) return;
+    // Prefetching is allowed to retire the least recently used off-screen cell,
+    // never one the current viewport is showing.
+    if (tilePixels + TILE_PX * TILE_PX > MAX_TILE_CACHE_PIXELS) {
+      const keep = new Set(cellsFor(visibleRect(pageW, pageH), cell.bucket, pageW, pageH).map((c) => c.key));
+      for (const tile of [...tiles.values()]) {
+        if (tilePixels + TILE_PX * TILE_PX <= MAX_TILE_CACHE_PIXELS) break;
+        if (keep.has(tile.key)) continue;
+        dropTile(tile);
+      }
+    }
     const ctx = {
       token: tileToken, pageRef: page, generation: documentGeneration,
       pageW, pageH, started: performance.now(), firstShown: false, buffered: true,
@@ -951,7 +960,7 @@ window.addEventListener('keydown', (e) => {
 /* debug/automation hook (harmless in production) */
 window.__pz = {
   state: () => ({ s, tx, ty, fitScale, pageNum, pageCount, cw, ch }),
-  pan: (dx, dy) => { tx -= dx; ty -= dy; clampView(); render(); },
+  pan: (dx, dy) => { panDir = { x: dx, y: dy }; tx -= dx; ty -= dy; clampView(); render(); },
   zoomAt, fit: () => { fitWidth(); render(); }, nextPage, prevPage,
   perf: () => {
     const canvases = [...detailLayer.querySelectorAll('canvas')];
