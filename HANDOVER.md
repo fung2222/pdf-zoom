@@ -12,8 +12,8 @@
 | 正式版 | https://fung2222.github.io/pdf-zoom/ — main `1fff2f1`，service worker `pdf-zoom-v26` |
 | 測試版（未合併功能） | https://fung2222.github.io/pdf-zoom/preview/ — 由 `feat/pan-tile-cache` 建出，SW `pdf-zoom-preview-5` |
 | 已完成並上正式版 | ① 縮放後高清唔會再變模糊 ② 按鈕／雙擊縮放即時開始畫 ③ 放大上限 6000% ④ 內建量測 |
-| 只在測試版 | ⑤ 平移過的區域會記住（返回零載入）⑥ 新位置先用低解像度出畫面再補高清 ⑦ 拖動時用「半解析度」畫面頂住 ⑧ 整頁預覽解析度提升 |
-| 下一個最高價值工作 | 固定分塊（tile grid）＋預取，見 7-A1 |
+| 只在測試版 | ⑤ 平移過的區域會記住（返回零載入）⑥ 新位置先用低解像度出畫面再補高清 ⑦ 拖動時用「半解析度」畫面頂住 ⑧ 整頁預覽解析度提升 ⑨ 固定 1024px 分塊＋方向預取（preview-7） |
+| 下一個最高價值工作 | 真機確認 preview-7，然後合併入正式版（bump v27），見 7-A1、3.4 |
 | 最高風險但最大回報 | 把繪製搬去 Worker + OffscreenCanvas，見 7-A2 |
 
 想即刻做嘢：`git checkout feat/pan-tile-cache`，跟 7-A1 開新分支做，照第 8 節驗收，先出 preview，再合併。
@@ -48,11 +48,20 @@ SW 規則：每次改任何被快取檔案（index/css/js）都要 bump `sw.js` 
 **3.2 放大上限 6000%**
 - `MAX_ZOOM_RATIO = 60`。實測到頂仍然 `sharpness = 1`。
 
-**3.3 測試版新增（未合併）**
+**3.3 測試版新增（未合併，分支 feat/pan-tile-cache）**
 - 平移快取（`tileCache`）：完成的清晰畫面唔會即刻丟棄，返回同一位置可以**零次 render** 直接顯示（實測 `cacheHits=1`, 延遲 0–1ms）。上限 `MAX_TILE_CACHE_PIXELS = 16MP`（≈64MB），按頁面／開檔清空，超出上限淘汰最舊。
 - 漸進清晰：手勢結束後先用 0.6 解像度畫（約 1/3 像素），再補 1.0。`qualities = [0.6, 1]`。
 - 半解析度副本（mip）：每次完成高清畫面，200ms 後造一份 0.5 解像度副本入快取。拖去新位置時用佢頂住 → 只係 2 倍模糊（之前係用整頁預覽，等於放大十幾倍）。`cacheMip()` / `scheduleMip()`。
 - 整頁預覽提升：`MAX_PREVIEW_PIXELS` 0.8M→1.5M，目標闊度 ≥1000px（A0 由約 0.2 px/pt 升到 0.42 px/pt）。
+
+**3.4 固定分塊＋預取（2026-11-29，只在測試版 preview-7，分支 `feat/tile-grid`）**
+- 之前：每次拖動都重畫一整個「屏幕大小」方塊（約 3.4MP），拖得越遠、越多次，畫得越慢；快取亦只認完整一個畫面，所以只有「啱啱好返到原位」才會命中。
+- 現在：清晰畫面固定切成 1024×1024 device px 一格（≈1MP ≈4MB），以頁面座標對齊網格；可見範圍需要幾格就畫幾格，由畫面中心開始。已存在的格原封不動，所以拖返已看過位置**零 render**。
+- 接縫：每格向右／下多畫 2px，再按格子的行列設定 z-index，避免半像素白線。
+- 預取：手勢停止後，沿最後移動方向用 `requestIdleCallback` 多畫一格；快取滿 16MP 時，會先淘汰「唔在可見範圍而且最舊」的一格，唔會動到用戶睇緊嘅畫面。
+- 漸進：新區域第一格會先出 0.5 解像度（4 倍像素差 → 2 倍模糊）頂住，再補高清；取代舊有 mip／整頁預覽墊底。
+- 驗收（Headless Chrome，412×915 DPR3，桌面軟件渲染）：6000% 放手後 9ms 有清晰中心、118ms 填滿整個畫面；拖去新位置 68–101ms 填滿；拖返原位 1ms、`cacheHits` 每個鏡頭 +5～6；40 次亂序平移縮放後快取 15.79MP（上限 16MP）、canvas 數目＝格數、無 JS 錯誤。
+- 對照舊版：同一測試舊版快取去到 16.71MP、拖返 `cacheHits` 只有 1。
 
 ---
 
@@ -61,17 +70,15 @@ SW 規則：每次改任何被快取檔案（index/css/js）都要 bump `sw.js` 
 ```
 開檔 → PDF.js getDocument → 第一頁 preview canvas（低解像度整頁，z-index 1）
                                   ↓
-                     detailLayer（z-index 2）：高清畫面 canvas
+                     detailLayer（z-index 2）：一格一格嘅高清 canvas（1024px，preview-7）
                                   ↓
 手勢（pointer events）→ 只改 CSS transform（gestureActive 期間唔重繪）
                                   ↓
 手勢結束 render({immediate:true}) → renderDetail()
-        ├─ 已覆蓋？→ 直接 return
-        ├─ 快取命中？→ 換上舊 canvas，零 render
-        ├─ 有重疊／上一級畫面？→ 插入做過渡墊底
-        ├─ paintAt(0.6) → 立即顯示
-        ├─ paintAt(1.0) → 補高清
-        └─ 80ms 後 scheduleDetailRefine() → 補周邊（bounded 1.6×，8MP 內）
+        ├─ 算出可見範圍需要邊幾格（cellsFor，中心先）
+        ├─ 已有嘅格：原封不動（拖返舊位置＝零 render）
+        ├─ 新格：先 0.5 像素頂住 → 再 1.0 補高清
+        └─ 完成後 requestIdleCallback 沿移動方向預取一格（可淘汰螢幕外最舊）
 ```
 
 **關鍵參數（`js/app.js` 頂部）**
@@ -79,11 +86,11 @@ SW 規則：每次改任何被快取檔案（index/css/js）都要 bump `sw.js` 
 | 常數 | 值 | 作用 |
 |---|---|---|
 | `MAX_ZOOM_RATIO` | 60 | 放大上限（相對 fit-width） |
-| `MAX_DETAIL_PIXELS` | 8MP | 單個高清 canvas 像素上限 |
+| `MAX_DETAIL_PIXELS` | 8MP | 單個 canvas 像素上限（分塊後每格只有 1MP，只作保險） |
 | `MAX_DETAIL_DIMENSION` | 8192 | canvas 單邊上限（Android 限制） |
 | `MAX_PREVIEW_PIXELS` | 1.5MP | 整頁預覽上限 |
-| `MAX_BUFFER_RATIO` | 1.6 | 周邊緩衝：最多可視範圍 1.6 倍／軸 |
-| `MAX_TILE_CACHE_PIXELS` | 16MP | 畫面快取上限（測試版） |
+| `TILE_PX` | 1024 | 每格邊長（device px），一格 ≈1MP ≈4MB |
+| `MAX_TILE_CACHE_PIXELS` | 16MP | 所有格加起來嘅上限（≈16 格 ≈64MB） |
 
 **時間參數**：非手勢路徑 debounce 120ms；補繪 80ms；mip 200ms；位置儲存 350ms。
 
