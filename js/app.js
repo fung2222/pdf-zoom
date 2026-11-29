@@ -3,8 +3,7 @@ import * as pdfjsLib from '../vendor/pdf.min.mjs';
 pdfjsLib.GlobalWorkerOptions.workerSrc = new URL('../vendor/pdf.worker.min.mjs', import.meta.url).href;
 
 const stage = document.getElementById('stage');
-const canvas = document.getElementById('view');
-const ctx = canvas.getContext('2d', { alpha: true });
+const canvas = document.getElementById('view');   // retired: kept only as an anchor element
 const emptyEl = document.getElementById('empty');
 const badge = document.getElementById('badge');
 const dropEl = document.getElementById('drop');
@@ -64,7 +63,6 @@ let pageCount = 0;
 let page = null;
 
 let s = 1, tx = 0, ty = 0;              // s = CSS px per pt; tx/ty = page offset of viewport (CSS px)
-let rendered = { s: 1, tx: 0, ty: 0, page: 0 };
 let cw = 0, ch = 0;
 let fitScale = 1;
 
@@ -80,19 +78,30 @@ let lastFile = null;
 
 /* ---------------- sizing ---------------- */
 
-function resize() {
-  cw = stage.clientWidth || window.innerWidth;
-  ch = stage.clientHeight || window.innerHeight;
-  const dpr = DPR();
-  canvas.width = Math.round(cw * dpr);
-  canvas.height = Math.round(ch * dpr);
-  canvas.style.width = cw + 'px';
-  canvas.style.height = ch + 'px';
+// The page is painted by previewLayer + detailLayer only, so #view never needs
+// a backing store. Allocating cw×ch×DPR for it used to waste ~3.4MP (~13MB) on
+// a 412×915 phone for a canvas nobody ever sees.
+let resizeTimer = null;
+let lastCw = 0, lastCh = 0;
+
+function applyResize() {
+  const w = stage.clientWidth || window.innerWidth;
+  const h = stage.clientHeight || window.innerHeight;
+  if (Math.abs(w - lastCw) < 1 && Math.abs(h - lastCh) < 1) return;   // address bar wiggle
+  lastCw = w; lastCh = h;
+  cw = w;
+  ch = h;
   if (page) { clampView(); render(); }
 }
 
+// Android fires a burst of resize events while the address bar slides away.
+function resize() {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(applyResize, 150);
+}
+
 window.addEventListener('resize', resize);
-window.addEventListener('orientationchange', () => setTimeout(resize, 220));
+window.addEventListener('orientationchange', () => setTimeout(applyResize, 220));
 
 /* ---------------- view maths ---------------- */
 
@@ -144,9 +153,13 @@ function zoomTo(nextS, clientX = cw / 2, clientY = ch / 2) {
 
 /* ---------------- rendering: full-page preview + one detail canvas ---------------- */
 
-const MAX_DETAIL_PIXELS = 8 * 1024 * 1024;
+// Phones with little RAM get a smaller pixel budget instead of being allowed to
+// creep up to the desktop ceiling. 4GB is Chrome's smallest reported tier.
+const LOW_MEMORY = (navigator.deviceMemory || 4) < 4;
+
+const MAX_DETAIL_PIXELS = (LOW_MEMORY ? 6 : 8) * 1024 * 1024;
 const MAX_DETAIL_DIMENSION = 8192;
-const MAX_PREVIEW_PIXELS = 1.5e6;
+const MAX_PREVIEW_PIXELS = LOW_MEMORY ? 1e6 : 1.5e6;
 const stats = { cancels: 0, gestureEndAt: 0, sharpAt: 0, sharpLatencyMs: 0, longTaskMax: 0, cacheHits: 0 };
 try {
   new PerformanceObserver((list) => {
@@ -156,6 +169,20 @@ try {
   }).observe({ entryTypes: ['longtask'] });
 } catch {}
 const previewCache = new Map();
+
+// A failed cell must never turn into a blank page: the preview layer stays and
+// we tell the user once, quietly, instead of silently showing nothing.
+let badgeTimer = null;
+let failNoticeAt = 0;
+function renderFailNotice() {
+  const now = performance.now();
+  if (now - failNoticeAt < 8000 || !badge) return;
+  failNoticeAt = now;
+  badge.textContent = '部分區域未能清晰繪製，已保留預覽';
+  badge.hidden = false;
+  clearTimeout(badgeTimer);
+  badgeTimer = setTimeout(() => { badge.hidden = true; }, 4000);
+}
 const previewLayer = document.createElement('canvas');
 previewLayer.id = 'previewLayer';
 previewLayer.style.cssText = 'position:absolute;left:0;top:0;pointer-events:none;transform-origin:0 0;will-change:transform;z-index:1;';
@@ -184,11 +211,7 @@ function clearRenderCaches() {
   previewLayer.width = 1;
   previewLayer.height = 1;
   previewLayer.style.display = 'none';
-  if (canvas) {
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    canvas.style.transform = 'none';
-  }
+  if (canvas) canvas.style.display = 'none';
 }
 
 function cancelHiRender() {
@@ -289,7 +312,7 @@ function blitFrame(frame) {
 
 const TILE_PX = 1024;                    // device px per cell edge
 const TILE_BLEED_PX = 2;                 // paint a hair past the edge to hide seams
-const MAX_TILE_CACHE_PIXELS = 16 * 1024 * 1024;   // ≈16 cells ≈64MB, same budget as before
+const MAX_TILE_CACHE_PIXELS = (LOW_MEMORY ? 8 : 16) * 1024 * 1024;   // ≈8/16 cells ≈32/64MB
 
 const tiles = new Map();      // key → cell record; insertion order doubles as LRU
 let tilePixels = 0;
@@ -419,6 +442,7 @@ async function paintCell(cell, ctx, quality) {
     });
   } catch (err) {
     cv.width = 0; cv.height = 0;
+    ctx.failed = true;
     return null;
   }
   ctx.task = task;
@@ -427,13 +451,18 @@ async function paintCell(cell, ctx, quality) {
     await task.promise;
   } catch (err) {
     cv.width = 0; cv.height = 0;
-    if (err && err.name !== 'RenderingCancelledException') console.warn('tile render failed', err);
+    if (err && err.name === 'RenderingCancelledException') ctx.cancelled = true;
+    else {
+      ctx.failed = true;
+      console.warn('tile render failed', err);
+    }
     return null;
   } finally {
     if (tileTask === task) tileTask = null;
   }
   if (ctx.token !== tileToken || ctx.pageRef !== page || ctx.generation !== documentGeneration) {
     cv.width = 0; cv.height = 0;
+    ctx.cancelled = true;
     return null;
   }
   return cv;
@@ -680,11 +709,23 @@ async function renderDetail({ buffered = false, showLoading = true } = {}) {
         }
         if (token !== tileToken || gestureActive) break;
       }
-      const sharp = await paintCell(cell, ctx, 1);
+      ctx.failed = false;
+      let sharp = await paintCell(cell, ctx, 1);
+      if (!sharp && ctx.failed && !ctx.cancelled) {
+        // Complex pages can blow up a full-resolution pass. Retry the same cell
+        // once at 0.7 scale instead of leaving a hole in the page.
+        ctx.failed = false;
+        sharp = await paintCell(cell, ctx, 0.7);
+        if (sharp) stats.reducedPasses = (stats.reducedPasses || 0) + 1;
+      }
       if (sharp) {
         registerCell(cell, sharp, 1);
         noteFirstSharp(buffered, ctx, true);
+        ctx.failStreak = 0;
         painted++;
+      } else if (ctx.failed) {
+        ctx.failStreak = (ctx.failStreak || 0) + 1;
+        if (ctx.failStreak >= 2) renderFailNotice();
       }
     }
   } finally {
@@ -721,7 +762,6 @@ async function render(options = {}) {
   if (gestureActive) { schedulePaint(); return; }
   applyTransient();
   updateHud();
-  saveLastPos(pageNum);
   scheduleDetailRender(!!options.immediate);
 }
 
@@ -739,7 +779,7 @@ function updateHud() {
   pgLabel.textContent = `${pageNum} / ${pageCount}`;
   const pct = Math.round((s / fitScale) * 100);
   zoomLabel.textContent = pct + '%';
-  badge.hidden = true;
+  badge.hidden = !(failNoticeAt && performance.now() - failNoticeAt < 4000);
 }
 
 function flashZoom() {
@@ -932,7 +972,6 @@ async function openPdf(data, name, existingFileId = null) {
       if (openId !== documentGeneration) return;
       currentFileId = savedId;
       lastFile.id = savedId;
-      await saveLast(keep, lastFile.name);
       if (openId === documentGeneration) updateFavoriteButton();
     })();
   } catch (err) {
@@ -974,7 +1013,6 @@ async function loadPage(n, { keepView = true } = {}) {
   }
   if (prev) { blitFrame(prev); updateHud(); }
   await render({ immediate: !prev });
-  saveLastPos(n);
 }
 
 function nextPage() {
@@ -1070,6 +1108,9 @@ window.__pz = {
       tileCacheMpx: +(tilePixels / 1e6).toFixed(2),
       placeholders: stats.placeholders || 0,
       prefetch: stats.prefetch || 0,
+      reducedPasses: stats.reducedPasses || 0,
+      lowMemory: LOW_MEMORY,
+      budgetMpx: +(MAX_TILE_CACHE_PIXELS / 1e6).toFixed(0),
     };
   },
   benchReset: () => {
@@ -1120,7 +1161,29 @@ function makeFileId() {
   return (crypto && crypto.randomUUID) ? crypto.randomUUID() : 'f-' + Date.now() + '-' + Math.random().toString(36).slice(2);
 }
 
-async function saveRecentFile(data, name, existingId = null) {
+async function pruneLibrary(count) {
+  try {
+    const db = await idb();
+    const all = await new Promise((resolve) => {
+      const req = db.transaction('files', 'readonly').objectStore('files').getAll();
+      req.onsuccess = () => resolve(req.result || []);
+      req.onerror = () => resolve([]);
+    });
+    const victims = all.filter((item) => !item.favorite)
+      .sort((a, b) => (a.openedAt || 0) - (b.openedAt || 0))
+      .slice(0, count);
+    if (!victims.length) return 0;
+    const tx = db.transaction('files', 'readwrite');
+    const store = tx.objectStore('files');
+    for (const victim of victims) store.delete(victim.id);
+    return victims.length;
+  } catch (err) {
+    console.warn('library prune failed', err);
+    return 0;
+  }
+}
+
+async function saveRecentFile(data, name, existingId = null, retried = false) {
   try {
     const db = await idb();
     const id = existingId || makeFileId();
@@ -1145,6 +1208,13 @@ async function saveRecentFile(data, name, existingId = null) {
     };
     return id;
   } catch (err) {
+    // A full storage bucket should not stop the user opening a drawing: drop
+    // the oldest non-favourite entries and try exactly once more.
+    if (!retried && err && (err.name === 'QuotaExceededError' || /quota/i.test(err.message || ''))) {
+      const removed = await pruneLibrary(3);
+      console.warn(`library full, pruned ${removed} old file(s) and retrying`);
+      if (removed) return saveRecentFile(data, name, existingId, true);
+    }
     console.warn('library save failed', err);
     return existingId;
   }
@@ -1271,137 +1341,35 @@ function idb() {
   });
 }
 
-async function saveLast(data, name) {
+/* ---------------- build stamp ---------------- */
+
+// So "which version am I looking at?" has an answer on the phone itself: the
+// service-worker cache name plus a short hash of the exact app.js being run.
+let buildInfoShown = false;
+async function showBuildInfo() {
+  const el = document.getElementById('buildInfo');
+  if (!el || buildInfoShown) return;
+  buildInfoShown = true;
+  let sw = '';
+  let hash = '';
   try {
-    const db = await idb();
-    const tx2 = db.transaction('kv', 'readwrite');
-    tx2.objectStore('kv').put({ name, blob: new Blob([data], { type: 'application/pdf' }), page: 1 }, 'last');
-  } catch (e) { /* private mode etc. */ }
-}
-
-let posTimer = null;
-function saveLastPos(n) {
-  clearTimeout(posTimer);
-  posTimer = setTimeout(async () => {
-    try {
-      const db = await idb();
-      const tx2 = db.transaction('kv', 'readwrite');
-      const store = tx2.objectStore('kv');
-      const req = store.get('last');
-      req.onsuccess = () => {
-        const v = req.result;
-        if (!v) return;
-        const { w, h } = pageSize();
-        v.page = n;
-        v.view = {
-          z: fitScale ? s / fitScale : 1,
-          fx: w * s ? (tx + cw / 2) / (w * s) : 0.5,
-          fy: h * s ? (ty + ch / 2) / (h * s) : 0.5,
-        };
-        store.put(v, 'last');
-      };
-    } catch (e) { /* ignore */ }
-  }, 350);
-}
-
-function applySavedView(view) {
-  if (!view || !view.z) return;
-  const { w, h } = pageSize();
-  s = Math.min(maxScale(), Math.max(fitScale, fitScale * view.z));
-  tx = (view.fx || 0.5) * w * s - cw / 2;
-  ty = (view.fy || 0.5) * h * s - ch / 2;
-  clampView();
-}
-
-async function restoreLast() {
+    const res = await fetch('sw.js', { cache: 'no-store' });
+    if (res.ok) sw = ((await res.text()).match(/const V = '([^']+)'/) || [])[1] || '';
+  } catch { /* offline */ }
   try {
-    const db = await idb();
-    const req = db.transaction('kv', 'readonly').objectStore('kv').get('last');
-    const val = await new Promise((res) => { req.onsuccess = () => res(req.result); req.onerror = () => res(null); });
-    if (!val || !val.blob || !val.blob.size) return false;
-    const buf = await val.blob.arrayBuffer();
-    const doc = await pdfjsLib.getDocument({
-      data: new Uint8Array(buf),
-      cMapUrl: new URL('../vendor/cmaps/', import.meta.url).href,
-      cMapPacked: true,
-      standardFontDataUrl: new URL('../vendor/standard_fonts/', import.meta.url).href,
-    }).promise;
-    pdf = doc; pageCount = doc.numPages; pageNum = Math.min(val.page || 1, pageCount);
-    page = await pdf.getPage(pageNum);
-    cw = stage.clientWidth; ch = stage.clientHeight;
-    const dpr = DPR();
-    canvas.width = Math.round(cw * dpr); canvas.height = Math.round(ch * dpr);
-    canvas.style.width = cw + 'px'; canvas.style.height = ch + 'px';
-    fitWidth();
-    applySavedView(val.view);
-    topEl.hidden = false; bottomEl.hidden = false; pgLabel.hidden = false; fitBtn.hidden = false;
-    emptyEl.hidden = true;
-    lastFile = { name: val.name };
-    const preview = await ensurePreview(pageNum);
-    if (preview) blitFrame(preview);
-    await render();
-    showChrome();
-    return true;
-  } catch (e) {
-    console.warn('restore failed', e);
-    return false;
-  }
-}
-
-/* ---------------- instant first paint (snapshot) ---------------- */
-
-async function idbGet(key) {
-  try {
-    const db = await idb();
-    const req = db.transaction('kv', 'readonly').objectStore('kv').get(key);
-    return await new Promise((res) => { req.onsuccess = () => res(req.result || null); req.onerror = () => res(null); });
-  } catch { return null; }
-}
-
-async function idbPut(key, value) {
-  try {
-    const db = await idb();
-    db.transaction('kv', 'readwrite').objectStore('kv').put(value, key);
-  } catch { /* ignore */ }
-}
-
-let snapTimer = null;
-function scheduleSnap() {
-  clearTimeout(snapTimer);
-  snapTimer = setTimeout(saveSnap, 700);
-}
-
-async function saveSnap() {
-  if (!pdf || !page) return;
-  try {
-    const w = 660, h = Math.max(1, Math.round(w * ch / cw));
-    const c = document.createElement('canvas');
-    c.width = w; c.height = h;
-    c.getContext('2d').drawImage(canvas, 0, 0, w, h);
-    const blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.72));
-    if (!blob) return;
-    await idbPut('snap', { blob, page: pageNum, s, tx, ty, ratio: s / fitScale });
-  } catch { /* ignore */ }
-}
-
-async function showSnapFirst() {
-  const rec = await idbGet('snap');
-  if (!rec || !rec.blob) return false;
-  try {
-    const bmp = await createImageBitmap(rec.blob);
-    const dpr = hiDpr();
-    ensureCanvas(dpr);
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height);
-    canvas.style.transform = 'none';
-    rendered = { s: rec.s || 1, tx: rec.tx || 0, ty: rec.ty || 0, page: rec.page || 1 };
-    emptyEl.hidden = true;
-    topEl.hidden = false; bottomEl.hidden = false;
-    pgLabel.hidden = false; fitBtn.hidden = false;
-    pgLabel.textContent = `${rec.page || 1} / …`;
-    return true;
-  } catch { return false; }
+    const res = await fetch('js/app.js', { cache: 'no-store' });
+    if (res.ok && crypto && crypto.subtle) {
+      const src = await res.text();
+      const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(src));
+      hash = [...new Uint8Array(digest)].slice(0, 3).map((b) => b.toString(16).padStart(2, '0')).join('');
+    }
+  } catch { /* offline */ }
+  const parts = [];
+  if (sw) parts.push(sw.replace('pdf-zoom-', '版本 '));
+  if (hash) parts.push('建置 ' + hash);
+  if (!parts.length) return;
+  el.textContent = parts.join(' · ');
+  el.hidden = false;
 }
 
 /* ---------------- share target ---------------- */
@@ -1428,7 +1396,8 @@ async function tryShared() {
 /* ---------------- boot ---------------- */
 
 (async function boot() {
-  resize();
+  applyResize();
+  void showBuildInfo();
   if ('serviceWorker' in navigator) {
     const hadController = !!navigator.serviceWorker.controller;
     let refreshing = false;
