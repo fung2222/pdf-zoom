@@ -475,6 +475,65 @@ function noteFirstSharp(buffered, ctx, sharp) {  if (buffered) return;
   if (sharp) lastVisibleRenderMs = Math.round(stats.sharpAt - ctx.started);
 }
 
+// One half-resolution canvas covering every cell that still has to be painted.
+// It sits under the sharp cells (z-index 0) and is thrown away when the queue
+// drains; it is what keeps a fresh area looking like content instead of a
+// blown-up whole-page preview.
+async function paintCoarseOverlay(cells, ctx) {
+  const quality = 0.5;
+  const scale = ctx.bucket * DPR() * quality;
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const c of cells) {
+    x0 = Math.min(x0, c.x); y0 = Math.min(y0, c.y);
+    x1 = Math.max(x1, c.x + c.w); y1 = Math.max(y1, c.y + c.h);
+  }
+  x0 = Math.max(0, x0); y0 = Math.max(0, y0);
+  x1 = Math.min(ctx.pageW, x1); y1 = Math.min(ctx.pageH, y1);
+  const w = x1 - x0, h = y1 - y0;
+  if (!(w > 0 && h > 0)) return null;
+  const pixelW = Math.max(1, Math.ceil(w * scale));
+  const pixelH = Math.max(1, Math.ceil(h * scale));
+  if (pixelW * pixelH > MAX_DETAIL_PIXELS) return null;
+
+  const cv = document.createElement('canvas');
+  cv.className = 'detail-canvas detail-overlay';
+  cv.width = pixelW;
+  cv.height = pixelH;
+  cv.style.cssText = 'position:absolute;max-width:none;max-height:none;z-index:0;' +
+    'left:' + x0 + 'px;top:' + y0 + 'px;' +
+    'width:' + (pixelW / scale) + 'px;height:' + (pixelH / scale) + 'px;';
+
+  const viewport = ctx.pageRef.getViewport({ scale });
+  let task;
+  try {
+    task = ctx.pageRef.render({
+      canvasContext: cv.getContext('2d', { alpha: false }),
+      viewport,
+      transform: [1, 0, 0, 1, -x0 * scale, -y0 * scale],
+      intent: 'display',
+    });
+  } catch (err) {
+    return null;
+  }
+  ctx.task = task;
+  tileTask = task;
+  try {
+    await task.promise;
+  } catch (err) {
+    cv.width = 0; cv.height = 0;
+    return null;
+  } finally {
+    if (tileTask === task) tileTask = null;
+  }
+  if (ctx.token !== tileToken || ctx.pageRef !== page || ctx.generation !== documentGeneration) {
+    cv.width = 0; cv.height = 0;
+    return null;
+  }
+  detailLayer.appendChild(cv);
+  stats.placeholders = (stats.placeholders || 0) + 1;
+  return cv;
+}
+
 function prefetchCell(pageW, pageH) {
   if (!pdf || !page || gestureActive) return null;
   if (!panDir.x && !panDir.y) return null;
@@ -589,15 +648,29 @@ async function renderDetail({ buffered = false, showLoading = true } = {}) {
     token, pageRef, pageNo, generation, pageW, pageH, bucket,
     started: performance.now(), firstShown: false, buffered,
   };
+  // One cheap half-resolution pass over everything that is missing, so a fresh
+  // area shows real content (2× blur) instead of the whole-page preview while
+  // the sharp cells are still queued.
+  let overlay = null;
+  if (!buffered && missing.length > 1) {
+    overlay = await paintCoarseOverlay(missing, ctx);
+    if (ctx.firstShown === false && overlay) {
+      ctx.firstShown = true;
+      stats.sharpAt = performance.now();
+      if (stats.gestureEndAt) {
+        stats.sharpLatencyMs = Math.round(stats.sharpAt - stats.gestureEndAt);
+        stats.gestureEndAt = 0;
+      }
+    }
+  }
   try {
     let painted = 0;
     for (const cell of missing) {
       if (token !== tileToken || gestureActive) break;
       const have = tiles.get(cell.key);
       if (have && have.quality >= 0.999) continue;
-      if (!painted && !buffered) {
-        // Cold start / brand-new area: a 512px stand-in lands while the sharp
-        // cell is still drawing (2× blur, not the old whole-page smear).
+      if (!painted && !buffered && !overlay) {
+        // Single missing cell: a 512px stand-in lands while the sharp one draws.
         const quick = await paintCell(cell, ctx, 0.5);
         if (quick) {
           registerCell(cell, quick, 0.5);
@@ -615,6 +688,7 @@ async function renderDetail({ buffered = false, showLoading = true } = {}) {
       }
     }
   } finally {
+    if (overlay && overlay.parentNode) overlay.parentNode.removeChild(overlay);
     evictTiles(protectedKeys);
     if (showLoading) endLoading();
   }
@@ -1015,6 +1089,7 @@ window.__pz = {
       css: (+t.canvas.style.left.replace('px', '')).toFixed(0) + ',' + (+t.canvas.style.top.replace('px', '')).toFixed(0),
     })),
     missing: () => missingCells().length,
+    overlay: () => !!detailLayer.querySelector('.detail-overlay'),
     coverage: () => {
       const miss = missingCells();
       if (!miss.length) return 1;
