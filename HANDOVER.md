@@ -10,10 +10,10 @@
 |---|---|
 | Repo | https://github.com/fung2222/pdf-zoom |
 | 正式版 | https://fung2222.github.io/pdf-zoom/ — main `2851650`，service worker `pdf-zoom-v27` |
-| 測試版 | https://fung2222.github.io/pdf-zoom/preview/ — 現時同正式版同步（preview-8），有改動先喺度試 |
+| 測試版 | https://fung2222.github.io/pdf-zoom/preview/ — `preview-9`：P1 穩定（低階機降級、白屏自癒、配額、resize），等真機確認 |
 | 已完成並上正式版 | ① 縮放後高清唔會再變模糊 ② 按鈕／雙擊縮放即時開始畫 ③ 放大上限 6000% ④ 內建量測 ⑤ 平移快取 ⑥ 漸進清晰 ⑦ 半解像度墊底 ⑧ 整頁預覽提升 ⑨ 固定 1024px 分塊＋方向預取（v27） |
 | 只在測試版 | （暫時無，preview 同正式版同步） |
-| 下一個最高價值工作 | P1 穩定（低階機降級、白屏自癒、大檔保護），見 7-B |
+| 下一個最高價值工作 | 真機確認 preview-9 → 合併 v28；之後考慮 Worker 繪製（7-A2） |
 | 最高風險但最大回報 | 把繪製搬去 Worker + OffscreenCanvas，見 7-A2 |
 
 想即刻做嘢：由 `main` 開分支做 7-B（P1 穩定），照第 8 節驗收，先出 preview，再合併。分塊已經喺 main。
@@ -62,6 +62,16 @@ SW 規則：每次改任何被快取檔案（index/css/js）都要 bump `sw.js` 
 - 漸進：新區域第一格會先出 0.5 解像度（4 倍像素差 → 2 倍模糊）頂住，再補高清；取代舊有 mip／整頁預覽墊底。
 - 驗收（Headless Chrome，412×915 DPR3，桌面軟件渲染）：6000% 放手後 9ms 有清晰中心、118ms 填滿整個畫面；拖去新位置 68–101ms 填滿；拖返原位 1ms、`cacheHits` 每個鏡頭 +5～6；40 次亂序平移縮放後快取 15.79MP（上限 16MP）、canvas 數目＝格數、無 JS 錯誤。
 - 對照舊版：同一測試舊版快取去到 16.71MP、拖返 `cacheHits` 只有 1。
+
+**3.5 P1 穩定（2026-11-29，測試版 preview-9，分支 `feat/p1-stability`）**
+- 低階機降級：`navigator.deviceMemory < 4` 時，格快取 16MP→8MP、單格上限 8MP→6MP、整頁預覽 1.5MP→1MP。`__pz.perf()` 多了 `lowMemory`、`budgetMpx` 兩個欄位。
+- 白屏自癒：非取消類渲染錯誤會自動用 0.7 解像度重試一次（`reducedPasses` 計數）；同一輪連續失敗兩次就保留預覽並顯示「部分區域未能清晰繪製」，唔會出現空白畫面。
+- 儲存：`QuotaExceededError` 會清走最舊 3 個非收藏檔案再試一次。
+- 大檔：查證後發現 `restoreLast()` **從來冇被呼叫**（app 一直開首頁），但每次開檔仍然會用 `saveLast()` 將整份 PDF 再存一份入 IndexedDB。已整段刪除，儲存用量即時減半（實測開 2.1MB PDF，用量 2.04MB）。
+- resize：150ms debounce、尺寸無變就跳過（Android 地址欄伸縮唔再成頁重畫）。
+- 死碼：`scheduleSnap`／`saveSnap`／`showSnapFirst`（呼叫不存在嘅 `hiDpr()`／`ensureCanvas()`）、`rendered`、`idbGet`／`idbPut`、`saveLast`／`saveLastPos`／`applySavedView`／`restoreLast` 全部移除。
+- 隱藏 `#view` canvas 唔再分配像素（之前白佔約 3.4MP／13MB，實測現在維持 300×150 且 `display:none`）。
+- 首頁底部顯示「版本 v27／v28 · 建置 xxxxxx」，建置號係 `js/app.js` 內容嘅 SHA-256 前 6 位，可以同線上下載到嘅檔案直接對得上。
 
 ---
 
@@ -210,8 +220,8 @@ SW 規則：每次改任何被快取檔案（index/css/js）都要 bump `sw.js` 
 ## 9. 已知問題／技術債
 
 1. `preview/` 係整份複製（`js/app.js` 只改咗 `../vendor` → `../../vendor`）。合併時唔好直接覆蓋，要由分支重新生成。
-2. 死碼：`scheduleSnap()`、`saveSnap()`（從已隱藏 canvas 取圖）、`showSnapFirst()`（呼叫不存在的 `hiDpr()`/`ensureCanvas()`）、`rendered` 物件。
-3. 隱藏咗嘅 `#view` canvas 仍然在 `resize()` 分配 `cw×ch×DPR` 像素（約 3.4MP 白佔）。
+2. （已修，preview-9）死碼 `scheduleSnap`／`saveSnap`／`showSnapFirst`／`rendered` 已刪。
+3. （已修，preview-9）`#view` canvas 唔再分配像素。
 4. `lastRefineRenderMs` 語意已改（只有補繪會寫入），舊文件描述過時。
 5. 縮放桶（1/8 octave ≈ 9%）令細微回捏手指都要重畫；可以考慮容忍 5–10% 誤差。
 6. `MAX_DETAIL_DIMENSION = 8192`：超過就要切塊，否則大頁面深層縮放會被硬砍解像度。
