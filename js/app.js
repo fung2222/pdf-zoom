@@ -1641,7 +1641,6 @@ async function showBuildInfo() {
   } catch { /* offline */ }
   hash = BUILD;
   buildSwName = sw || buildSwName;
-  watchLongPress(el);
   const parts = [];
   if (sw) parts.push(sw.replace('pdf-zoom-', '版本 '));
   if (hash) parts.push('建置 ' + hash);
@@ -1656,7 +1655,11 @@ async function showBuildInfo() {
 // shows what the phone is actually doing, no cable or console needed.
 let perfPanel = null;
 let perfTimer = null;
+let lastPanelToggle = 0;
 function togglePerfPanel() {
+  const now = performance.now();
+  if (now - lastPanelToggle < 250) return;   // guard against a double fire
+  lastPanelToggle = now;
   if (perfPanel) {
     perfPanel.remove();
     perfPanel = null;
@@ -1683,15 +1686,28 @@ function togglePerfPanel() {
     ].join('\n');
   }, 500);
 }
-function watchLongPress(el) {
-  if (!el) return;
+function watchLongPress(el, ms = 900) {
+  if (!el || el.dataset.longPressWired) return;
+  el.dataset.longPressWired = '1';
   let timer = null;
-  const start = () => { clearTimeout(timer); timer = setTimeout(togglePerfPanel, 1200); };
-  const stop = () => clearTimeout(timer);
+  const start = (e) => {
+    if (e && e.pointerType === 'mouse' && e.button !== 0) return;
+    clearTimeout(timer);
+    timer = setTimeout(togglePerfPanel, ms);
+  };
+  const stop = () => { clearTimeout(timer); timer = null; };
+  // Android fires pointercancel as soon as it thinks you might be scrolling, and
+  // shows its own context menu on a long press of text. Both would eat the
+  // gesture, so listen to touch events too, ignore cancel, and suppress the menu.
   el.addEventListener('pointerdown', start);
+  el.addEventListener('touchstart', start, { passive: true });
   el.addEventListener('pointerup', stop);
-  el.addEventListener('pointercancel', stop);
+  el.addEventListener('touchend', stop);
   el.addEventListener('pointerleave', stop);
+  el.addEventListener('contextmenu', (e) => e.preventDefault());
+  el.style.userSelect = 'none';
+  el.style.webkitUserSelect = 'none';
+  el.style.webkitTouchCallout = 'none';
 }
 
 /* ---------------- share target ---------------- */
