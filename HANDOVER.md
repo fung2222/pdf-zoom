@@ -10,10 +10,11 @@
 |---|---|
 | Repo | https://github.com/fung2222/pdf-zoom |
 | 正式版 | https://fung2222.github.io/pdf-zoom/ — main `2851650`，service worker `pdf-zoom-v27` |
-| 測試版 | https://fung2222.github.io/pdf-zoom/preview/ — `preview-9`：P1 穩定（低階機降級、白屏自癒、配額、resize），等真機確認 |
+| 測試版 | https://fung2222.github.io/pdf-zoom/preview/ — `preview-19/20`：**PDFium 引擎**，等真機確認 |
 | 已完成並上正式版 | ① 縮放後高清唔會再變模糊 ② 按鈕／雙擊縮放即時開始畫 ③ 放大上限 6000% ④ 內建量測 ⑤ 平移快取 ⑥ 漸進清晰 ⑦ 半解像度墊底 ⑧ 整頁預覽提升 ⑨ 固定 1024px 分塊＋方向預取（v27） |
+| 只在測試版 | PDFium 引擎（區域裁切光柵化）＋ P1 穩定全套，見 3.6 |
 | 只在測試版 | （暫時無，preview 同正式版同步） |
-| 下一個最高價值工作 | 真機確認 preview-9 → 合併 v28；之後考慮 Worker 繪製（7-A2） |
+| 下一個最高價值工作 | 真機確認 PDFium 版 → 合併 v28；之後係 iOS Safari 實測同大檔記憶體 |
 | 最高風險但最大回報 | 把繪製搬去 Worker + OffscreenCanvas，見 7-A2 |
 
 想即刻做嘢：由 `main` 開分支做 7-B（P1 穩定），照第 8 節驗收，先出 preview，再合併。分塊已經喺 main。
@@ -72,6 +73,14 @@ SW 規則：每次改任何被快取檔案（index/css/js）都要 bump `sw.js` 
 - 死碼：`scheduleSnap`／`saveSnap`／`showSnapFirst`（呼叫不存在嘅 `hiDpr()`／`ensureCanvas()`）、`rendered`、`idbGet`／`idbPut`、`saveLast`／`saveLastPos`／`applySavedView`／`restoreLast` 全部移除。
 - 隱藏 `#view` canvas 唔再分配像素（之前白佔約 3.4MP／13MB，實測現在維持 300×150 且 `display:none`）。
 - 首頁底部顯示「版本 v27／v28 · 建置 xxxxxx」，建置號係 `js/app.js` 內容嘅 SHA-256 前 6 位，可以同線上下載到嘅檔案直接對得上。
+
+**3.6 引擎換成 PDFium-WASM（2026-11-30，測試版 preview-19/20，分支 `feat/pdfium2`）**
+- 原因：實測一部 Android 手機畫一張 10.2MB 地盤圖，**PDF.js 一次全頁 render 要 11.5 秒**；分塊設計會將呢 11.5 秒乘 4–6 次，所以縮放／平移要幾十秒。
+- 量到嘅事實：同一頁畫 100×100 像素要 2.0 秒，畫 1900 萬像素都只要 1.0 秒 → 成本在「重播整頁指令」，唔在像素。所以分塊喺重頁上反而更慢。
+- 做法：vendor 入 `@embedpdf/pdfium` 2.15.1 嘅 wasm（4.4MB），新檔 `js/pdfium-engine.js` 提供同 pdf.js 一樣嘅 `getViewport()` / `render()` 介面，內部用 `FPDF_RenderPageBitmapWithMatrix` 直接光柵化任意矩形。`js/app.js` 嘅手勢、分塊、快取、量測全部唔使改。
+- 實測（同一份 15 萬條線 A0 圖，桌面 1×）：開檔→清晰 **1.27s**（原 20s）、6000% 填滿 **0.26s**（原 4.9s）、平移 **0.12–0.13s**（原 2.8–3.4s）、拖返原位 1ms；掃描圖更快（開檔 0.09s、6000% 0.10s）。200 次操作後 JS heap 2.4MB（原 9MB）。
+- 取捨：wasm 首次開啟要下載 4.4MB（之後由 service worker 長期快取）；文字選取／註釋本身唔支援，所以冇損失。大於 40MB 嘅檔案唔會再存一份入 IndexedDB（避免雙倍記憶體）。
+- 未驗證：iOS Safari 實機；JPX（JPEG2000）掃描圖；超大型（>100MB）檔案。
 
 ---
 
@@ -219,7 +228,8 @@ SW 規則：每次改任何被快取檔案（index/css/js）都要 bump `sw.js` 
 
 ## 9. 已知問題／技術債
 
-1. `preview/` 係整份複製（`js/app.js` 只改咗 `../vendor` → `../../vendor`）。合併時唔好直接覆蓋，要由分支重新生成。
+1. `preview/` 係整份複製（`js/app.js`、`js/pdfium-engine.js` 要將 `../vendor` 改成 `../../vendor`）。合併時由分支重新生成。
+7. `vendor/pdf.min.mjs`、`vendor/pdf.worker.min.mjs`、`cmaps/`、`standard_fonts/` 已經冇用到（PDFium 內建），但要等所有用戶更新過 SW 才可以刪，否則舊快取會 404。
 2. （已修，preview-9）死碼 `scheduleSnap`／`saveSnap`／`showSnapFirst`／`rendered` 已刪。
 3. （已修，preview-9）`#view` canvas 唔再分配像素。
 4. `lastRefineRenderMs` 語意已改（只有補繪會寫入），舊文件描述過時。

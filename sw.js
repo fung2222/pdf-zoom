@@ -1,18 +1,27 @@
-const V = 'pdf-zoom-v27';
+const V = 'pdf-zoom-v28';
 const SHELL = [
   './',
   'index.html',
   'css/app.css',
   'js/app.js',
+  'js/pdfium-engine.js',
+  'vendor/pdfium/pdfium.js',
   'manifest.webmanifest',
-  'vendor/pdf.min.mjs',
-  'vendor/pdf.worker.min.mjs',
   'icons/icon-192.png',
   'icons/icon-512.png',
 ];
+// The 4.6MB engine binary is cached on first open rather than at install, so a
+// fresh install does not block on it.
+const ENGINE_WASM = 'vendor/pdfium/pdfium.wasm';
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(V).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  e.waitUntil(
+    caches.open(V).then((c) => Promise.all(SHELL.map((url) =>
+      fetch(new Request(url, { cache: 'reload' }))
+        .then((res) => (res.ok ? c.put(url, res) : undefined))
+        .catch(() => undefined)
+    ))).then(() => self.skipWaiting())
+  );
 });
 
 self.addEventListener('activate', (e) => {
@@ -45,6 +54,21 @@ self.addEventListener('fetch', (event) => {
 
   if (event.request.method !== 'GET') return;
 
+  // Engine binary: cache-first once downloaded.
+  if (url.pathname.endsWith('/vendor/pdfium/pdfium.wasm')) {
+    event.respondWith((async () => {
+      const hit = await caches.match(event.request);
+      if (hit) return hit;
+      const res = await fetch(event.request, { cache: 'no-cache' });
+      if (res.ok) {
+        const c = await caches.open(V);
+        c.put(event.request, res.clone());
+      }
+      return res;
+    })());
+    return;
+  }
+
   // cMap / font assets: cache-first
   if (url.pathname.includes('/vendor/cmaps/') || url.pathname.includes('/vendor/standard_fonts/')) {
     event.respondWith((async () => {
@@ -63,7 +87,9 @@ self.addEventListener('fetch', (event) => {
   // app shell: network-first so updates land, offline falls back to cache
   event.respondWith((async () => {
     try {
-      const res = await fetch(event.request);
+      // Revalidate instead of trusting the 10-minute HTTP cache: a fresh deploy
+      // must not be served from an old entry.
+      const res = await fetch(event.request, { cache: 'no-cache' });
       if (res.ok && url.origin === location.origin) {
         const c = await caches.open(V);
         c.put(event.request, res.clone());
