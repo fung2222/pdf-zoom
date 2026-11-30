@@ -1,8 +1,8 @@
-import { openDocument } from './pdfium-engine.js';
+import { openDocument, warmup } from './pdfium-engine.js';
 
 // Replaced with the commit sha when a build is published, so the phone can
 // show which code it is actually running.
-const BUILD = 'dev';
+const BUILD = '670c989';
 
 const stage = document.getElementById('stage');
 const canvas = document.getElementById('view');   // retired: kept only as an anchor element
@@ -375,8 +375,12 @@ function blitFrame(frame) {
 // drawing gets 1536 cells so one screen needs 1–2 renders instead of 6.
 let TILE_PX = 1024;
 function singleViewMode() {
-  // Only useful for the old JS engine; PDFium tiles are cheap enough.
-  return false;
+  // When the whole page fits on screen a grid would rasterise the same content
+  // two or three times (PDFium costs ~400ms per pass at this size), so one cell
+  // covering everything is faster.
+  if (!page || !cw || !ch) return false;
+  const { w, h } = pageSize();
+  return w * s <= cw + 1 && h * s <= ch + 1;
 }
 
 function chooseTilePx() {
@@ -1054,7 +1058,10 @@ async function openPdf(data, name, existingFileId = null) {
   beginLoading('正在開啟 PDF');
   emptyEl.hidden = true;
   // pdf.js TRANSFERS the buffer to its worker, so keep a copy for IndexedDB first
-  const keep = data.slice(0);
+  // Keeping a second copy for the library costs real RAM on a phone: a 100MB
+  // drawing would be 200MB before anything is drawn. Past 40MB we simply open
+  // it without filing it under 最近開啟.
+  const keep = data.byteLength <= 40e6 ? data.slice(0) : null;
   try {
     const doc = await openDocument(data);
     if (openId !== documentGeneration) {
@@ -1082,7 +1089,7 @@ async function openPdf(data, name, existingFileId = null) {
     showChrome();
     // Do not hold the first visible page behind IndexedDB writes.
     void (async () => {
-      const savedId = await saveRecentFile(keep, lastFile.name, existingFileId);
+      const savedId = keep ? await saveRecentFile(keep, lastFile.name, existingFileId) : null;
       if (openId !== documentGeneration) return;
       currentFileId = savedId;
       lastFile.id = savedId;
@@ -1120,8 +1127,11 @@ async function loadPage(n, { keepView = true } = {}) {
   detailLayer.replaceChildren();
   if (!keepView) { fitWidth(); }
   else { fitWidth(true); }
-  let prev = previewCache.get(n);
-  if (!prev) {
+  // If the page fits on screen, one render covers everything: a separate
+  // whole-page preview would just rasterise the same content twice.
+  const fits = singleViewMode();
+  let prev = fits ? null : previewCache.get(n);
+  if (!fits && !prev) {
     // Paint a lightweight whole-page preview first; refine it to full quality
     // after the page is already visible.
     try { prev = await ensurePreview(n); } catch {}
@@ -1564,6 +1574,7 @@ async function tryShared() {
 
 (async function boot() {
   applyResize();
+  void warmup();
   void showBuildInfo();
   if ('serviceWorker' in navigator) {
     const hadController = !!navigator.serviceWorker.controller;
