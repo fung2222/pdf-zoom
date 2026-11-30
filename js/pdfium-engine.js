@@ -10,6 +10,9 @@ const FPDF_LCD_TEXT = 0x02;
 
 let libPromise = null;
 
+// Rough stage timings, surfaced in the on-device diagnostics panel.
+export const engineStats = { libMs: 0, wasmBytes: 0, lastParseMs: 0, wasmHeapMb: 0 };
+
 function wasmUrl() {
   return new URL('../vendor/pdfium/pdfium.wasm', import.meta.url).href;
 }
@@ -19,9 +22,12 @@ async function getLibrary() {
     libPromise = (async () => {
       const res = await fetch(wasmUrl());
       if (!res.ok) throw new Error('PDFium 引擎載入失敗');
+      const t0 = performance.now();
       const binary = await res.arrayBuffer();
+      engineStats.wasmBytes = binary.byteLength;
       const pdfium = await init({ wasmBinary: binary });
       pdfium.FPDF_InitLibrary();
+      engineStats.libMs = Math.round(performance.now() - t0);
       return pdfium;
     })().catch((err) => {
       libPromise = null;
@@ -79,9 +85,13 @@ function makePage(pdfium, raw, docPtr, index) {
       }
     }
     ctx.putImageData(image, 0, 0);
+    engineStats.wasmHeapMb = +(raw.HEAPU8.length / 1048576).toFixed(1);
   }
 
-  return {
+  let disposed = false;
+
+  const page = {
+    pagePtr,
     pageIndex: index,
     // pdf.js exposes the page box as [x0,y0,x1,y1]; several call sites read it.
     view: [0, 0, width, height],
@@ -91,6 +101,7 @@ function makePage(pdfium, raw, docPtr, index) {
     get widthPt() { return width; },
     get heightPt() { return height; },
     render({ canvasContext, viewport, transform }) {
+      if (disposed) return { promise: Promise.resolve(), cancel() {} };
       const scale = viewport && viewport.scale ? viewport.scale : 1;
       const x0 = transform ? -transform[4] / scale : 0;
       const y0 = transform ? -transform[5] / scale : 0;
@@ -106,7 +117,19 @@ function makePage(pdfium, raw, docPtr, index) {
       });
       return { promise, cancel() {} };
     },
+    // Everything allocated for this page: scratch bitmap, the matrix/clip
+    // buffers, and the PDFium page handle itself.
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      try { if (bitmap.ptr) pdfium.FPDFBitmap_Destroy(bitmap.ptr); } catch {}
+      bitmap = { w: 0, h: 0, ptr: 0 };
+      try { raw.wasmExports.free(matPtr); } catch {}
+      try { raw.wasmExports.free(clipPtr); } catch {}
+      try { pdfium.FPDF_ClosePage(pagePtr); } catch {}
+    },
   };
+  return page;
 }
 
 // Start downloading/compiling the engine while the user is still choosing a
@@ -117,6 +140,7 @@ export function warmup() {
 
 export async function openDocument(data) {
   const pdfium = await getLibrary();
+  const parseStart = performance.now();
   const raw = pdfium.pdfium;
   const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
   const ptr = raw.wasmExports.malloc(bytes.length);
@@ -126,6 +150,7 @@ export async function openDocument(data) {
     raw.wasmExports.free(ptr);
     throw new Error('PDF 無法開啟（可能已加密或損壞）');
   }
+  engineStats.lastParseMs = Math.round(performance.now() - parseStart);
   const numPages = pdfium.FPDF_GetPageCount(docPtr);
   const pages = new Map();
 
@@ -137,6 +162,14 @@ export async function openDocument(data) {
       try {
         const page = makePage(pdfium, raw, docPtr, index);
         pages.set(index, page);
+        // Keep a few pages warm for page turning, but do not hold every page of
+        // a 200-page drawing open with its bitmap.
+        while (pages.size > 4) {
+          const oldest = pages.keys().next().value;
+          const stale = pages.get(oldest);
+          pages.delete(oldest);
+          if (stale && stale.dispose) stale.dispose();
+        }
         return Promise.resolve(page);
       } catch (err) {
         return Promise.reject(err);
@@ -144,7 +177,7 @@ export async function openDocument(data) {
     },
     async destroy() {
       for (const page of pages.values()) {
-        try { if (page.pagePtr) pdfium.FPDF_ClosePage(page.pagePtr); } catch {}
+        try { if (page.dispose) page.dispose(); } catch {}
       }
       pages.clear();
       try { pdfium.FPDF_CloseDocument(docPtr); } catch {}
