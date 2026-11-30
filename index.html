@@ -14,7 +14,7 @@
   <div class="home-head">
     <div>
       <h1>PDF 閱讀器</h1>
-      <p>地盤圖則檢視</p>
+      <p>精簡 · 快速 · 小巧</p>
     </div>
     <button id="themeToggle" class="theme-toggle" type="button" aria-label="切換明亮或黑暗模式">☀ 明亮</button>
   </div>
@@ -24,10 +24,7 @@
     <button id="homeFavorites" class="home-tab">收藏</button>
   </div>
   <h2 id="homeTitle">最近開啟</h2>
-  <section id="homeList" aria-live="polite"></section>
-  <p class="home-share-note">亦可在 WhatsApp 選擇「分享」並開啟 PDF 閱讀器。</p>
-  <p id="lastRun" class="build-info" hidden></p>
-  <p id="buildInfo" class="build-info" hidden></p>
+  <section id="homeList" class="file-grid" aria-live="polite"></section>
 </main>
 
 <div id="stage" hidden>
@@ -44,7 +41,6 @@
 
 <header id="top" hidden>
   <button id="backHome" class="ghost" title="返回首頁">‹ 首頁</button>
-  <button id="themeToggleReader" class="ghost" type="button" title="切換明亮或黑暗模式">☀</button>
   <button id="openBtn" class="ghost" title="開啟其他 PDF">開啟</button>
   <span id="pgLabel" class="pg" hidden>1 / 1</span>
   <button id="favoriteBtn" class="ghost" title="收藏" hidden>☆</button>

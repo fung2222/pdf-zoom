@@ -1188,7 +1188,8 @@ document.getElementById('homeOpen').addEventListener('click', () => fileInput.cl
 document.getElementById('homeRecent').addEventListener('click', () => { homeMode='recent'; renderHome(); });
 document.getElementById('homeFavorites').addEventListener('click', () => { homeMode='favorites'; renderHome(); });
 document.getElementById('themeToggle').addEventListener('click', toggleTheme);
-document.getElementById('themeToggleReader').addEventListener('click', toggleTheme);
+const readerTheme = document.getElementById('themeToggleReader');
+if (readerTheme) readerTheme.addEventListener('click', toggleTheme);
 document.getElementById('backHome').addEventListener('click', closeReaderToHome);
 currentFavoriteBtn.addEventListener('click', toggleCurrentFavorite);
 document.getElementById('pick').addEventListener('click', () => fileInput.click());
@@ -1384,21 +1385,18 @@ async function renderHome() {
   }
   for (const file of shown.slice(0, 30)) {
     const item = document.createElement('article');
-    item.className = 'file-row';
+    item.className = 'file-card';
     const open = document.createElement('button');
     open.className = 'file-open';
     open.type = 'button';
-    const icon = document.createElement('span');
-    icon.className = 'file-icon';
-    icon.textContent = 'PDF';
-    const meta = document.createElement('span');
-    meta.className = 'file-meta';
-    const title = document.createElement('strong');
+    const title = document.createElement('span');
+    title.className = 'file-name';
     title.textContent = file.name || 'document.pdf';
-    const sub = document.createElement('small');
-    sub.textContent = new Date(file.openedAt || Date.now()).toLocaleString();
-    meta.append(title, sub);
-    open.append(icon, meta);
+    const sub = document.createElement('span');
+    sub.className = 'file-date';
+    const when = new Date(file.openedAt || Date.now());
+    sub.textContent = `${when.getMonth() + 1} 月 ${when.getDate()} 日 · ${String(when.getHours()).padStart(2, '0')}:${String(when.getMinutes()).padStart(2, '0')}`;
+    open.append(title, sub);
     open.addEventListener('click', async () => {
       if (!file.blob) return;
       beginLoading('正在開啟文件');
@@ -1575,6 +1573,7 @@ async function tryShared() {
 (async function boot() {
   applyResize();
   void warmup();
+  watchLongPress(document.querySelector('#home h1'));
   void showBuildInfo();
   if ('serviceWorker' in navigator) {
     const hadController = !!navigator.serviceWorker.controller;
