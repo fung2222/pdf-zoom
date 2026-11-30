@@ -1,4 +1,4 @@
-const V = 'pdf-zoom-preview-9';
+const V = 'pdf-zoom-preview-14';
 const SHELL = [
   './',
   'index.html',
@@ -12,7 +12,13 @@ const SHELL = [
 ];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(V).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  e.waitUntil(
+    caches.open(V).then((c) => Promise.all(SHELL.map((url) =>
+      fetch(new Request(url, { cache: 'reload' }))
+        .then((res) => (res.ok ? c.put(url, res) : undefined))
+        .catch(() => undefined)
+    ))).then(() => self.skipWaiting())
+  );
 });
 
 self.addEventListener('activate', (e) => {
@@ -63,7 +69,9 @@ self.addEventListener('fetch', (event) => {
   // app shell: network-first so updates land, offline falls back to cache
   event.respondWith((async () => {
     try {
-      const res = await fetch(event.request);
+      // Revalidate instead of trusting the 10-minute HTTP cache: a fresh deploy
+      // must not be served from an old entry.
+      const res = await fetch(event.request, { cache: 'no-cache' });
       if (res.ok && url.origin === location.origin) {
         const c = await caches.open(V);
         c.put(event.request, res.clone());
