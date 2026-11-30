@@ -1,6 +1,4 @@
-import * as pdfjsLib from '../vendor/pdf.min.mjs';
-
-pdfjsLib.GlobalWorkerOptions.workerSrc = new URL('../vendor/pdf.worker.min.mjs', import.meta.url).href;
+import { openDocument } from './pdfium-engine.js';
 
 // Replaced with the commit sha when a build is published, so the phone can
 // show which code it is actually running.
@@ -377,15 +375,14 @@ function blitFrame(frame) {
 // drawing gets 1536 cells so one screen needs 1–2 renders instead of 6.
 let TILE_PX = 1024;
 function singleViewMode() {
-  return pageRenderCostMs >= 1500;
+  // Only useful for the old JS engine; PDFium tiles are cheap enough.
+  return false;
 }
 
 function chooseTilePx() {
-  // A cell render replays the whole page operator list, so cell COUNT is what
-  // costs time. Only genuinely heavy drawings get bigger cells; a 2048 tier is
-  // skipped because four of them would exceed the 16MP budget.
-  if (pageRenderCostMs >= 2500) return 1536;   // view mode takes over above 1500
-  if (pageRenderCostMs >= 600) return 1536;
+  // PDFium rasterises a rectangle directly, so a small cell costs little and
+  // keeps the cache useful; no need for the big-cell heuristics the JS engine
+  // needed.
   return 1024;
 }
 const TILE_BLEED_PX = 2;                 // paint a hair past the edge to hide seams
@@ -1059,12 +1056,7 @@ async function openPdf(data, name, existingFileId = null) {
   // pdf.js TRANSFERS the buffer to its worker, so keep a copy for IndexedDB first
   const keep = data.slice(0);
   try {
-    const doc = await pdfjsLib.getDocument({
-      data,
-      cMapUrl: new URL('../vendor/cmaps/', import.meta.url).href,
-      cMapPacked: true,
-      standardFontDataUrl: new URL('../vendor/standard_fonts/', import.meta.url).href,
-    }).promise;
+    const doc = await openDocument(data);
     if (openId !== documentGeneration) {
       try { await doc.destroy(); } catch {}
       return;
