@@ -1,4 +1,4 @@
-import { openDocument } from './pdfium-engine.js';
+import { openDocument, warmup } from './pdfium-engine.js';
 
 // Replaced with the commit sha when a build is published, so the phone can
 // show which code it is actually running.
@@ -375,8 +375,12 @@ function blitFrame(frame) {
 // drawing gets 1536 cells so one screen needs 1–2 renders instead of 6.
 let TILE_PX = 1024;
 function singleViewMode() {
-  // Only useful for the old JS engine; PDFium tiles are cheap enough.
-  return false;
+  // When the whole page fits on screen a grid would rasterise the same content
+  // two or three times (PDFium costs ~400ms per pass at this size), so one cell
+  // covering everything is faster.
+  if (!page || !cw || !ch) return false;
+  const { w, h } = pageSize();
+  return w * s <= cw + 1 && h * s <= ch + 1;
 }
 
 function chooseTilePx() {
@@ -1123,8 +1127,11 @@ async function loadPage(n, { keepView = true } = {}) {
   detailLayer.replaceChildren();
   if (!keepView) { fitWidth(); }
   else { fitWidth(true); }
-  let prev = previewCache.get(n);
-  if (!prev) {
+  // If the page fits on screen, one render covers everything: a separate
+  // whole-page preview would just rasterise the same content twice.
+  const fits = singleViewMode();
+  let prev = fits ? null : previewCache.get(n);
+  if (!fits && !prev) {
     // Paint a lightweight whole-page preview first; refine it to full quality
     // after the page is already visible.
     try { prev = await ensurePreview(n); } catch {}
@@ -1567,6 +1574,7 @@ async function tryShared() {
 
 (async function boot() {
   applyResize();
+  void warmup();
   void showBuildInfo();
   if ('serviceWorker' in navigator) {
     const hadController = !!navigator.serviceWorker.controller;

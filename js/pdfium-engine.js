@@ -109,6 +109,12 @@ function makePage(pdfium, raw, docPtr, index) {
   };
 }
 
+// Start downloading/compiling the engine while the user is still choosing a
+// file, so the first open does not pay for it.
+export function warmup() {
+  getLibrary().catch(() => {});
+}
+
 export async function openDocument(data) {
   const pdfium = await getLibrary();
   const raw = pdfium.pdfium;
