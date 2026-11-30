@@ -376,8 +376,17 @@ function blitFrame(frame) {
 // list, so what costs time is the NUMBER of cells, not their pixels: a heavy
 // drawing gets 1536 cells so one screen needs 1–2 renders instead of 6.
 let TILE_PX = 1024;
+function singleViewMode() {
+  return pageRenderCostMs >= 1500;
+}
+
 function chooseTilePx() {
-  return pageRenderCostMs >= 90 ? 1536 : 1024;
+  // A cell render replays the whole page operator list, so cell COUNT is what
+  // costs time. Only genuinely heavy drawings get bigger cells; a 2048 tier is
+  // skipped because four of them would exceed the 16MP budget.
+  if (pageRenderCostMs >= 2500) return 1536;   // view mode takes over above 1500
+  if (pageRenderCostMs >= 600) return 1536;
+  return 1024;
 }
 const TILE_BLEED_PX = 2;                 // paint a hair past the edge to hide seams
 const MAX_TILE_CACHE_PIXELS = (LOW_MEMORY ? 8 : 16) * 1024 * 1024;   // ≈8/16 cells ≈32/64MB
@@ -456,6 +465,17 @@ function visibleRect(pageW, pageH) {
 // the user's eyes is painted before the edges.
 function cellsFor(visible, bucket, pageW, pageH) {
   const { pxPerPt, tilePt } = tileGeom(bucket);
+  if (singleViewMode()) {
+    // Snap the view to half-point steps so tiny finger jitter still hits cache.
+    const x = Math.round(visible.x0 * 2) / 2;
+    const y = Math.round(visible.y0 * 2) / 2;
+    const w = Math.min(pageW - x, Math.ceil(visible.w * 2) / 2 + 1);
+    const h = Math.min(pageH - y, Math.ceil(visible.h * 2) / 2 + 1);
+    return [{
+      key: 'view:' + bucket.toFixed(4) + ':' + x.toFixed(1) + ':' + y.toFixed(1) + ':' + w.toFixed(1) + ':' + h.toFixed(1),
+      i: 0, j: 0, x, y, w, h, bucket, pxPerPt, dist: 0,
+    }];
+  }
   const bleed = TILE_BLEED_PX / pxPerPt;
   const cx = visible.x0 + visible.w / 2;
   const cy = visible.y0 + visible.h / 2;
@@ -496,7 +516,7 @@ async function paintCell(cell, ctx, quality) {
   cv.height = pixelH;
   cv.style.cssText = 'position:absolute;max-width:none;max-height:none;' +
     'left:' + cell.x + 'px;top:' + cell.y + 'px;' +
-    'width:' + (pixelW / scale) + 'px;height:' + (pixelH / scale) + 'px;' +
+    'width:' + cell.w + 'px;height:' + cell.h + 'px;' +
     'z-index:' + (cell.i * 4096 + cell.j + 1) + ';';
 
   const viewport = ctx.pageRef.getViewport({ scale });
@@ -543,6 +563,7 @@ function registerCell(cell, cv, quality) {
   const pixels = cv.width * cv.height;
   const tile = {
     key: cell.key, i: cell.i, j: cell.j, bucket: cell.bucket,
+    x: cell.x, y: cell.y, w: cell.w, h: cell.h,
     canvas: cv, pixels, quality, pxPerPt: cv.width / cell.w,
   };
   tiles.set(cell.key, tile);
@@ -635,7 +656,7 @@ async function paintCoarseOverlay(cells, ctx) {
 }
 
 function prefetchCell(pageW, pageH) {
-  if (!pdf || !page || gestureActive) return null;
+  if (!pdf || !page || gestureActive || singleViewMode()) return null;
   if (!panDir.x && !panDir.y) return null;
   const bucket = quantizedScale();
   if (Math.abs(bucket - tileBucket) > 1e-4) return null;
@@ -1014,6 +1035,7 @@ stage.addEventListener('wheel', (e) => {
 /* ---------------- open pdf ---------------- */
 
 async function openPdf(data, name, existingFileId = null) {
+  name = prettyName(name);
   const openId = ++documentGeneration;
   session.fileMb = +(data.byteLength / 1e6).toFixed(1);
   session.name = name || 'document.pdf';
@@ -1199,9 +1221,7 @@ window.__pz = {
       const cx = v.x0 + v.w / 2, cy = v.y0 + v.h / 2;
       for (const t of tiles.values()) {
         if (t.quality < 0.9) continue;
-        const { tilePt } = tileGeom(t.bucket);
-        if (cx >= t.i * tilePt && cx <= (t.i + 1) * tilePt &&
-            cy >= t.j * tilePt && cy <= (t.j + 1) * tilePt) {
+        if (cx >= t.x && cx <= t.x + t.w && cy >= t.y && cy <= t.y + t.h) {
           sharpness = Math.max(sharpness, t.pxPerPt / needed);
         }
       }
