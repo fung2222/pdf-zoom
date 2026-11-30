@@ -374,13 +374,21 @@ function blitFrame(frame) {
 // list, so what costs time is the NUMBER of cells, not their pixels: a heavy
 // drawing gets 1536 cells so one screen needs 1–2 renders instead of 6.
 let TILE_PX = 1024;
-function singleViewMode() {
-  // When the whole page fits on screen a grid would rasterise the same content
-  // two or three times (PDFium costs ~400ms per pass at this size), so one cell
-  // covering everything is faster.
+function renderDpr() {
+  const dpr = DPR();
+  return singleViewMode() ? Math.min(dpr, 1.5) : dpr;
+}
+
+function pageFitsScreen() {
   if (!page || !cw || !ch) return false;
   const { w, h } = pageSize();
   return w * s <= cw + 1 && h * s <= ch + 1;
+}
+
+function singleViewMode() {
+  // One pass over the whole sheet costs less than several tiles that each walk
+  // the same display list, so a page that fits is drawn as a single cell.
+  return pageFitsScreen();
 }
 
 function chooseTilePx() {
@@ -402,7 +410,7 @@ let idleKind = 'idle';
 let panDir = { x: 0, y: 0 };  // last gesture direction, CSS px
 
 function tileGeom(bucket) {
-  const pxPerPt = bucket * DPR();
+  const pxPerPt = bucket * renderDpr();
   return { pxPerPt, tilePt: TILE_PX / pxPerPt };
 }
 
@@ -1145,7 +1153,7 @@ async function loadPage(n, { keepView = true } = {}) {
   else { fitWidth(true); }
   // If the page fits on screen, one render covers everything: a separate
   // whole-page preview would just rasterise the same content twice.
-  const fits = singleViewMode();
+  const fits = pageFitsScreen();
   let prev = fits ? null : previewCache.get(n);
   if (!fits && !prev) {
     // Paint a lightweight whole-page preview first; refine it to full quality
@@ -1238,7 +1246,7 @@ window.__pz = {
     const canvases = [...detailLayer.querySelectorAll('canvas')];
     let mpx = 0;
     canvases.forEach((c) => { mpx += (c.width * c.height) / 1e6; });
-    const needed = quantizedScale() * DPR();
+    const needed = quantizedScale() * renderDpr();
     let sharpness = 0;
     if (page) {
       const v = viewPts();
