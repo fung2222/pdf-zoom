@@ -1,6 +1,4 @@
-import * as pdfjsLib from '../vendor/pdf.min.mjs';
-
-pdfjsLib.GlobalWorkerOptions.workerSrc = new URL('../vendor/pdf.worker.min.mjs', import.meta.url).href;
+import { openDocument } from './pdfium-engine.js';
 
 const stage = document.getElementById('stage');
 const canvas = document.getElementById('view');
@@ -721,7 +719,6 @@ async function render(options = {}) {
   if (gestureActive) { schedulePaint(); return; }
   applyTransient();
   updateHud();
-  saveLastPos(pageNum);
   scheduleDetailRender(!!options.immediate);
 }
 
@@ -900,12 +897,7 @@ async function openPdf(data, name, existingFileId = null) {
   // pdf.js TRANSFERS the buffer to its worker, so keep a copy for IndexedDB first
   const keep = data.slice(0);
   try {
-    const doc = await pdfjsLib.getDocument({
-      data,
-      cMapUrl: new URL('../vendor/cmaps/', import.meta.url).href,
-      cMapPacked: true,
-      standardFontDataUrl: new URL('../vendor/standard_fonts/', import.meta.url).href,
-    }).promise;
+    const doc = await openDocument(data);
     if (openId !== documentGeneration) {
       try { await doc.destroy(); } catch {}
       return;
@@ -974,7 +966,6 @@ async function loadPage(n, { keepView = true } = {}) {
   }
   if (prev) { blitFrame(prev); updateHud(); }
   await render({ immediate: !prev });
-  saveLastPos(n);
 }
 
 function nextPage() {
@@ -1269,139 +1260,6 @@ function idb() {
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
   });
-}
-
-async function saveLast(data, name) {
-  try {
-    const db = await idb();
-    const tx2 = db.transaction('kv', 'readwrite');
-    tx2.objectStore('kv').put({ name, blob: new Blob([data], { type: 'application/pdf' }), page: 1 }, 'last');
-  } catch (e) { /* private mode etc. */ }
-}
-
-let posTimer = null;
-function saveLastPos(n) {
-  clearTimeout(posTimer);
-  posTimer = setTimeout(async () => {
-    try {
-      const db = await idb();
-      const tx2 = db.transaction('kv', 'readwrite');
-      const store = tx2.objectStore('kv');
-      const req = store.get('last');
-      req.onsuccess = () => {
-        const v = req.result;
-        if (!v) return;
-        const { w, h } = pageSize();
-        v.page = n;
-        v.view = {
-          z: fitScale ? s / fitScale : 1,
-          fx: w * s ? (tx + cw / 2) / (w * s) : 0.5,
-          fy: h * s ? (ty + ch / 2) / (h * s) : 0.5,
-        };
-        store.put(v, 'last');
-      };
-    } catch (e) { /* ignore */ }
-  }, 350);
-}
-
-function applySavedView(view) {
-  if (!view || !view.z) return;
-  const { w, h } = pageSize();
-  s = Math.min(maxScale(), Math.max(fitScale, fitScale * view.z));
-  tx = (view.fx || 0.5) * w * s - cw / 2;
-  ty = (view.fy || 0.5) * h * s - ch / 2;
-  clampView();
-}
-
-async function restoreLast() {
-  try {
-    const db = await idb();
-    const req = db.transaction('kv', 'readonly').objectStore('kv').get('last');
-    const val = await new Promise((res) => { req.onsuccess = () => res(req.result); req.onerror = () => res(null); });
-    if (!val || !val.blob || !val.blob.size) return false;
-    const buf = await val.blob.arrayBuffer();
-    const doc = await pdfjsLib.getDocument({
-      data: new Uint8Array(buf),
-      cMapUrl: new URL('../vendor/cmaps/', import.meta.url).href,
-      cMapPacked: true,
-      standardFontDataUrl: new URL('../vendor/standard_fonts/', import.meta.url).href,
-    }).promise;
-    pdf = doc; pageCount = doc.numPages; pageNum = Math.min(val.page || 1, pageCount);
-    page = await pdf.getPage(pageNum);
-    cw = stage.clientWidth; ch = stage.clientHeight;
-    const dpr = DPR();
-    canvas.width = Math.round(cw * dpr); canvas.height = Math.round(ch * dpr);
-    canvas.style.width = cw + 'px'; canvas.style.height = ch + 'px';
-    fitWidth();
-    applySavedView(val.view);
-    topEl.hidden = false; bottomEl.hidden = false; pgLabel.hidden = false; fitBtn.hidden = false;
-    emptyEl.hidden = true;
-    lastFile = { name: val.name };
-    const preview = await ensurePreview(pageNum);
-    if (preview) blitFrame(preview);
-    await render();
-    showChrome();
-    return true;
-  } catch (e) {
-    console.warn('restore failed', e);
-    return false;
-  }
-}
-
-/* ---------------- instant first paint (snapshot) ---------------- */
-
-async function idbGet(key) {
-  try {
-    const db = await idb();
-    const req = db.transaction('kv', 'readonly').objectStore('kv').get(key);
-    return await new Promise((res) => { req.onsuccess = () => res(req.result || null); req.onerror = () => res(null); });
-  } catch { return null; }
-}
-
-async function idbPut(key, value) {
-  try {
-    const db = await idb();
-    db.transaction('kv', 'readwrite').objectStore('kv').put(value, key);
-  } catch { /* ignore */ }
-}
-
-let snapTimer = null;
-function scheduleSnap() {
-  clearTimeout(snapTimer);
-  snapTimer = setTimeout(saveSnap, 700);
-}
-
-async function saveSnap() {
-  if (!pdf || !page) return;
-  try {
-    const w = 660, h = Math.max(1, Math.round(w * ch / cw));
-    const c = document.createElement('canvas');
-    c.width = w; c.height = h;
-    c.getContext('2d').drawImage(canvas, 0, 0, w, h);
-    const blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.72));
-    if (!blob) return;
-    await idbPut('snap', { blob, page: pageNum, s, tx, ty, ratio: s / fitScale });
-  } catch { /* ignore */ }
-}
-
-async function showSnapFirst() {
-  const rec = await idbGet('snap');
-  if (!rec || !rec.blob) return false;
-  try {
-    const bmp = await createImageBitmap(rec.blob);
-    const dpr = hiDpr();
-    ensureCanvas(dpr);
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height);
-    canvas.style.transform = 'none';
-    rendered = { s: rec.s || 1, tx: rec.tx || 0, ty: rec.ty || 0, page: rec.page || 1 };
-    emptyEl.hidden = true;
-    topEl.hidden = false; bottomEl.hidden = false;
-    pgLabel.hidden = false; fitBtn.hidden = false;
-    pgLabel.textContent = `${rec.page || 1} / …`;
-    return true;
-  } catch { return false; }
 }
 
 /* ---------------- share target ---------------- */
