@@ -2,7 +2,7 @@ import { openDocument } from './pdfium-engine.js';
 
 // Replaced with the commit sha when a build is published, so the phone can
 // show which code it is actually running.
-const BUILD = '0c063ec';
+const BUILD = 'b85737f';
 
 const stage = document.getElementById('stage');
 const canvas = document.getElementById('view');   // retired: kept only as an anchor element
@@ -1054,7 +1054,10 @@ async function openPdf(data, name, existingFileId = null) {
   beginLoading('正在開啟 PDF');
   emptyEl.hidden = true;
   // pdf.js TRANSFERS the buffer to its worker, so keep a copy for IndexedDB first
-  const keep = data.slice(0);
+  // Keeping a second copy for the library costs real RAM on a phone: a 100MB
+  // drawing would be 200MB before anything is drawn. Past 40MB we simply open
+  // it without filing it under 最近開啟.
+  const keep = data.byteLength <= 40e6 ? data.slice(0) : null;
   try {
     const doc = await openDocument(data);
     if (openId !== documentGeneration) {
@@ -1082,7 +1085,7 @@ async function openPdf(data, name, existingFileId = null) {
     showChrome();
     // Do not hold the first visible page behind IndexedDB writes.
     void (async () => {
-      const savedId = await saveRecentFile(keep, lastFile.name, existingFileId);
+      const savedId = keep ? await saveRecentFile(keep, lastFile.name, existingFileId) : null;
       if (openId !== documentGeneration) return;
       currentFileId = savedId;
       lastFile.id = savedId;
