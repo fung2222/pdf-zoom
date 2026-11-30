@@ -2,7 +2,7 @@ import { openDocument, warmup, engineStats } from './pdfium-engine.js';
 
 // Replaced with the commit sha when a build is published, so the phone can
 // show which code it is actually running.
-const BUILD = 'a6acb90';
+const BUILD = 'f087c11';
 
 const stage = document.getElementById('stage');
 const canvas = document.getElementById('view');   // retired: kept only as an anchor element
@@ -375,8 +375,10 @@ function blitFrame(frame) {
 // drawing gets 1536 cells so one screen needs 1–2 renders instead of 6.
 let TILE_PX = 1024;
 function renderDpr() {
-  const dpr = DPR();
-  return singleViewMode() ? Math.min(dpr, 1.5) : dpr;
+  // Measured on-device: halving the overview's pixel count changed the open
+  // time by 0%, because PDFium is bound by executing the page's operators, not
+  // by rasterising pixels. So keep the full device pixel ratio (sharp overview).
+  return DPR();
 }
 
 function pageFitsScreen() {
