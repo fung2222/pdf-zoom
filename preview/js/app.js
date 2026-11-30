@@ -1,8 +1,8 @@
-import { openDocument, warmup } from './pdfium-engine.js';
+import { openDocument, warmup, engineStats } from './pdfium-engine.js';
 
 // Replaced with the commit sha when a build is published, so the phone can
 // show which code it is actually running.
-const BUILD = '53849ad';
+const BUILD = '1a9383d';
 
 const stage = document.getElementById('stage');
 const canvas = document.getElementById('view');   // retired: kept only as an anchor element
@@ -842,10 +842,16 @@ async function renderDetail({ buffered = false, showLoading = true } = {}) {
     if (showLoading) endLoading();
   }
   if (token === tileToken) {
-    if (!buffered) saveSessionSummary();
+    if (!buffered) {
+      saveSessionSummary();
+      // When the page fits we skip the preview pass, so derive the page cost from
+      // the first real render instead of leaving it at 0.
+      if (!pageRenderCostMs) pageRenderCostMs = lastRenderMs;
+    }
     if (!buffered && !snapshotSaved && pageNum === 1 && tiles.size) {
-      snapshotSaved = true;
-      void saveCurrentSnapshot(previewCache.get(pageNum) || null);
+      void saveCurrentSnapshot(previewCache.get(pageNum) || null).then((ok) => {
+        if (ok) snapshotSaved = true;
+      });
     }
     lastRenderMs = Math.round(performance.now() - ctx.started);
     if (!buffered) lastRefineRenderMs = 0; else lastRefineRenderMs = lastRenderMs;
@@ -1045,6 +1051,7 @@ async function openPdf(data, name, existingFileId = null) {
   session.fileMb = +(data.byteLength / 1e6).toFixed(1);
   session.name = name || 'document.pdf';
   session.error = '';
+  session.openStartAt = performance.now();
   currentFileKey = { name: session.name, size: data.byteLength };
   snapshotSaved = false;
   session.fetchMs = lastFetchMs;
@@ -1079,6 +1086,9 @@ async function openPdf(data, name, existingFileId = null) {
     page = null;
     clearRenderCaches();
     if (oldPdf && oldPdf !== doc) { try { await oldPdf.destroy(); } catch {} }
+    session.openCostMs = Math.round(performance.now() - session.openStartAt);
+    session.engineMs = engineStats.libMs;
+    session.parseMs = engineStats.lastParseMs;
     pageCount = doc.numPages;
     pageNum = 1;
     session.pages = pageCount;
@@ -1500,26 +1510,36 @@ function snapshotKey() {
   return 'snap:' + currentFileKey.name + ':' + currentFileKey.size;
 }
 
+// The stored thumbnail must be the WHOLE page. A detail canvas is usually one
+// 1024px cell, so it only qualifies when that cell happens to cover the page.
+function coversWholePage(canvas) {
+  if (!canvas || !page) return false;
+  const vp = page.getViewport({ scale: 1 });
+  const w = parseFloat(canvas.style.width) || 0;
+  const h = parseFloat(canvas.style.height) || 0;
+  return w >= vp.width - 1 && h >= vp.height - 1;
+}
+
 async function saveCurrentSnapshot(previewFrame) {
-  const drawn = detailLayer.querySelector('canvas');
   let source = null;
   let pw = 0;
   let ph = 0;
-  if (drawn && drawn.width) {
+  const drawn = detailLayer.querySelector('canvas');
+  if (coversWholePage(drawn)) {
     source = drawn;
-    pw = page ? page.getViewport({ scale: 1 }).width : 0;
-    ph = page ? page.getViewport({ scale: 1 }).height : 0;
+    pw = page.getViewport({ scale: 1 }).width;
+    ph = page.getViewport({ scale: 1 }).height;
   } else if (previewFrame && previewFrame.cv && previewFrame.cv.width) {
     source = previewFrame.cv;
     pw = previewFrame.w;
     ph = previewFrame.h;
   } else if (previewLayer.width > 1) {
     source = previewLayer;
-    pw = page ? page.getViewport({ scale: 1 }).width : 0;
-    ph = page ? page.getViewport({ scale: 1 }).height : 0;
+    pw = page.getViewport({ scale: 1 }).width;
+    ph = page.getViewport({ scale: 1 }).height;
   }
-  if (!source || !pw || !ph) return;
-  await saveSnapshotFrom(source, pw, ph);
+  if (!source || !pw || !ph) return false;
+  return saveSnapshotFrom(source, pw, ph);
 }
 
 async function pruneSnapshots() {
@@ -1547,7 +1567,7 @@ async function pruneSnapshots() {
 
 async function saveSnapshotFrom(cv, pw, ph) {
   try {
-    if (!cv || !cv.width) return;
+    if (!cv || !cv.width) return false;
     const ratio = Math.min(1, 700 / cv.width);
     const w = Math.max(1, Math.round(cv.width * ratio));
     const h = Math.max(1, Math.round(cv.height * ratio));
@@ -1556,10 +1576,13 @@ async function saveSnapshotFrom(cv, pw, ph) {
     c.height = h;
     c.getContext('2d').drawImage(cv, 0, 0, w, h);
     const blob = await new Promise((res) => c.toBlob(res, 'image/jpeg', 0.6));
-    if (!blob) return;
+    if (!blob) return false;
     await kvPut(snapshotKey(), { blob, pw, ph, at: Date.now() });
     void pruneSnapshots();
-  } catch { /* ignore */ }
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 async function blitSnapshot() {
@@ -1618,6 +1641,7 @@ async function showBuildInfo() {
   } catch { /* offline */ }
   hash = BUILD;
   buildSwName = sw || buildSwName;
+  watchLongPress(el);
   const parts = [];
   if (sw) parts.push(sw.replace('pdf-zoom-', '版本 '));
   if (hash) parts.push('建置 ' + hash);
@@ -1650,10 +1674,12 @@ function togglePerfPanel() {
     perfPanel.textContent = [
       `${buildSwName || '?'}  檔 ${session.fileMb}MB`,
       `下載 ${session.fetchMs}ms  開檔→清 ${session.firstSharpMs}ms`,
-      `頁成本 ${pageRenderCostMs}ms  格 ${TILE_PX}px`,
+      `引擎 ${session.engineMs || 0}ms  解析 ${session.parseMs || 0}ms`,
+      `開檔 ${session.openCostMs || 0}ms  頁成本 ${pageRenderCostMs}ms  ${TILE_PX}px`,
       `格數 ${p.tileCount}  ${p.tileCacheMpx}MP  清晰 ${p.sharpness}`,
       `上次延遲 ${session.lastSharpMs}ms  命中 ${p.cacheHits}`,
-      `長任務 ${p.longTaskMaxMs}ms  低階 ${p.lowMemory}  重試 ${p.reducedPasses}`,
+      `長任務 ${p.longTaskMaxMs}ms  wasm ${engineStats.wasmHeapMb}MB`,
+      `低階 ${p.lowMemory}  重試 ${p.reducedPasses}`,
     ].join('\n');
   }, 500);
 }
