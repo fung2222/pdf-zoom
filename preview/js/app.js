@@ -2,7 +2,7 @@ import { openDocument, warmup } from './pdfium-engine.js';
 
 // Replaced with the commit sha when a build is published, so the phone can
 // show which code it is actually running.
-const BUILD = 'f267947';
+const BUILD = '53849ad';
 
 const stage = document.getElementById('stage');
 const canvas = document.getElementById('view');   // retired: kept only as an anchor element
@@ -843,6 +843,10 @@ async function renderDetail({ buffered = false, showLoading = true } = {}) {
   }
   if (token === tileToken) {
     if (!buffered) saveSessionSummary();
+    if (!buffered && !snapshotSaved && pageNum === 1 && tiles.size) {
+      snapshotSaved = true;
+      void saveCurrentSnapshot(previewCache.get(pageNum) || null);
+    }
     lastRenderMs = Math.round(performance.now() - ctx.started);
     if (!buffered) lastRefineRenderMs = 0; else lastRefineRenderMs = lastRenderMs;
     scheduleIdlePrefetch(pageW, pageH);
@@ -1041,6 +1045,8 @@ async function openPdf(data, name, existingFileId = null) {
   session.fileMb = +(data.byteLength / 1e6).toFixed(1);
   session.name = name || 'document.pdf';
   session.error = '';
+  currentFileKey = { name: session.name, size: data.byteLength };
+  snapshotSaved = false;
   session.fetchMs = lastFetchMs;
   session.firstSharpMs = 0;
   session.lastSharpMs = 0;
@@ -1137,8 +1143,13 @@ async function loadPage(n, { keepView = true } = {}) {
     try { prev = await ensurePreview(n); } catch {}
     if (doc !== pdf || generation !== documentGeneration || requestId !== pageRequestId) return;
   }
+  let snapShown = false;
+  if (!prev && n === 1) {
+    snapShown = await blitSnapshot();
+    if (snapShown) updateHud();
+  }
   if (prev) { blitFrame(prev); updateHud(); }
-  await render({ immediate: !prev });
+  await render({ immediate: !prev && !snapShown });
 }
 
 function nextPage() {
@@ -1463,6 +1474,116 @@ function closeReaderToHome() {
 }
 
 /* ---------------- tiny idb ---------------- */
+
+function kvGet(key) {
+  return new Promise((resolve) => {
+    idb().then((db) => {
+      const req = db.transaction('kv', 'readonly').objectStore('kv').get(key);
+      req.onsuccess = () => resolve(req.result || null);
+      req.onerror = () => resolve(null);
+    }).catch(() => resolve(null));
+  });
+}
+
+function kvPut(key, value) {
+  return idb().then((db) => {
+    db.transaction('kv', 'readwrite').objectStore('kv').put(value, key);
+  }).catch(() => {});
+}
+
+// A small JPEG of the page, kept per file, so reopening a drawing shows
+// something immediately while the engine wakes up.
+let currentFileKey = { name: '', size: 0 };
+let snapshotSaved = false;
+
+function snapshotKey() {
+  return 'snap:' + currentFileKey.name + ':' + currentFileKey.size;
+}
+
+async function saveCurrentSnapshot(previewFrame) {
+  const drawn = detailLayer.querySelector('canvas');
+  let source = null;
+  let pw = 0;
+  let ph = 0;
+  if (drawn && drawn.width) {
+    source = drawn;
+    pw = page ? page.getViewport({ scale: 1 }).width : 0;
+    ph = page ? page.getViewport({ scale: 1 }).height : 0;
+  } else if (previewFrame && previewFrame.cv && previewFrame.cv.width) {
+    source = previewFrame.cv;
+    pw = previewFrame.w;
+    ph = previewFrame.h;
+  } else if (previewLayer.width > 1) {
+    source = previewLayer;
+    pw = page ? page.getViewport({ scale: 1 }).width : 0;
+    ph = page ? page.getViewport({ scale: 1 }).height : 0;
+  }
+  if (!source || !pw || !ph) return;
+  await saveSnapshotFrom(source, pw, ph);
+}
+
+async function pruneSnapshots() {
+  try {
+    const db = await idb();
+    const keys = await new Promise((res) => {
+      const q = db.transaction('kv', 'readonly').objectStore('kv').getAllKeys();
+      q.onsuccess = () => res(q.result || []);
+      q.onerror = () => res([]);
+    });
+    const snaps = keys.filter((k) => typeof k === 'string' && k.startsWith('snap:'));
+    if (snaps.length <= 30) return;
+    const withAge = [];
+    for (const key of snaps) {
+      const rec = await kvGet(key);
+      withAge.push({ key, at: (rec && rec.at) || 0 });
+    }
+    withAge.sort((a, b) => a.at - b.at);
+    const db2 = await idb();
+    const tx = db2.transaction('kv', 'readwrite');
+    const store = tx.objectStore('kv');
+    for (const victim of withAge.slice(0, snaps.length - 30)) store.delete(victim.key);
+  } catch { /* ignore */ }
+}
+
+async function saveSnapshotFrom(cv, pw, ph) {
+  try {
+    if (!cv || !cv.width) return;
+    const ratio = Math.min(1, 700 / cv.width);
+    const w = Math.max(1, Math.round(cv.width * ratio));
+    const h = Math.max(1, Math.round(cv.height * ratio));
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    c.getContext('2d').drawImage(cv, 0, 0, w, h);
+    const blob = await new Promise((res) => c.toBlob(res, 'image/jpeg', 0.6));
+    if (!blob) return;
+    await kvPut(snapshotKey(), { blob, pw, ph, at: Date.now() });
+    void pruneSnapshots();
+  } catch { /* ignore */ }
+}
+
+async function blitSnapshot() {
+  try {
+    const rec = await kvGet(snapshotKey());
+    if (!rec || !rec.blob) return false;
+    const bmp = await createImageBitmap(rec.blob);
+    previewLayer.width = bmp.width;
+    previewLayer.height = bmp.height;
+    previewLayer.style.width = rec.pw + 'px';
+    previewLayer.style.height = rec.ph + 'px';
+    previewCtx.setTransform(1, 0, 0, 1, 0, 0);
+    previewCtx.clearRect(0, 0, previewLayer.width, previewLayer.height);
+    previewCtx.imageSmoothingEnabled = true;
+    previewCtx.imageSmoothingQuality = 'high';
+    previewCtx.drawImage(bmp, 0, 0);
+    previewLayer.style.display = 'block';
+    canvas.style.display = 'none';
+    applyTransient();
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 function idb() {
   return new Promise((resolve, reject) => {
