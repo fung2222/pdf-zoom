@@ -163,7 +163,20 @@ const MAX_PREVIEW_PIXELS = LOW_MEMORY ? 1e6 : 1.5e6;
 // One whole-page render pass, measured on the preview: our proxy for how heavy
 // this drawing is. Reset per document.
 let pageRenderCostMs = 0;
+let lastFetchMs = 0;
 const stats = { cancels: 0, gestureEndAt: 0, sharpAt: 0, sharpLatencyMs: 0, longTaskMax: 0, cacheHits: 0 };
+
+// What actually happened on this phone, kept after the document is closed so a
+// single screenshot of the panel is enough to diagnose a slow drawing.
+const session = {
+  fileMb: 0, fetchMs: 0, openMs: 0, firstSharpMs: 0,
+  lastSharpMs: 0, zooms: [], pans: [], pages: 0,
+};
+function recordSharp(when) {
+  const ms = Math.round(when);
+  session.lastSharpMs = ms;
+  if (!session.firstSharpMs) session.firstSharpMs = ms;
+}
 try {
   new PerformanceObserver((list) => {
     for (const entry of list.getEntries()) {
@@ -505,7 +518,9 @@ function missingCells() {
   return cells.filter((c) => { const t = tiles.get(c.key); return !t || t.quality < 0.999; });
 }
 
-function noteFirstSharp(buffered, ctx, sharp) {  if (buffered) return;
+function noteFirstSharp(buffered, ctx, sharp) {
+  if (buffered) return;
+  recordSharp(stats.sharpLatencyMs || (performance.now() - session.openAt));
   if (ctx.firstShown) return;
   ctx.firstShown = true;
   stats.sharpAt = performance.now();
@@ -955,6 +970,11 @@ stage.addEventListener('wheel', (e) => {
 
 async function openPdf(data, name, existingFileId = null) {
   const openId = ++documentGeneration;
+  session.fileMb = +(data.byteLength / 1e6).toFixed(1);
+  session.fetchMs = lastFetchMs;
+  session.firstSharpMs = 0;
+  session.lastSharpMs = 0;
+  session.openAt = performance.now();
   pageRenderCostMs = 0;
   currentFileId = null;
   pageRequestId++;
@@ -1054,6 +1074,18 @@ function prevPage() {
 
 /* ---------------- files ---------------- */
 
+// Shared links arrive percent-encoded; show the drawing's real name.
+function prettyName(name) {
+  let value = name || 'document.pdf';
+  for (let i = 0; i < 3; i++) {
+    let next = value;
+    try { next = decodeURIComponent(value); } catch { break; }
+    if (next === value) break;
+    value = next;
+  }
+  return value.replace(/\+/g, ' ');
+}
+
 async function handleFile(file) {
   if (!file) return;
   if (!/pdf$/i.test(file.name || '') && file.type !== 'application/pdf') {
@@ -1063,7 +1095,7 @@ async function handleFile(file) {
   beginLoading('正在讀取 PDF 檔案');
   try {
     const buf = await file.arrayBuffer();
-    await openPdf(new Uint8Array(buf), file.name);
+    await openPdf(new Uint8Array(buf), prettyName(file.name));
   } finally { endLoading(); }
 }
 
@@ -1158,6 +1190,7 @@ window.__pz = {
       css: (+t.canvas.style.left.replace('px', '')).toFixed(0) + ',' + (+t.canvas.style.top.replace('px', '')).toFixed(0),
     })),
     missing: () => missingCells().length,
+    panel: () => togglePerfPanel(),
     overlay: () => !!detailLayer.querySelector('.detail-overlay'),
     coverage: () => {
       const miss = missingCells();
@@ -1374,6 +1407,7 @@ function idb() {
 // So "which version am I looking at?" has an answer on the phone itself: the
 // service-worker cache name plus a short hash of the exact app.js being run.
 let buildInfoShown = false;
+let buildSwName = '';
 async function showBuildInfo() {
   const el = document.getElementById('buildInfo');
   if (!el || buildInfoShown) return;
@@ -1394,6 +1428,7 @@ async function showBuildInfo() {
       hash = [...new Uint8Array(digest)].slice(0, 3).map((b) => b.toString(16).padStart(2, '0')).join('');
     }
   } catch { /* offline */ }
+  buildSwName = sw || buildSwName;
   const parts = [];
   if (sw) parts.push(sw.replace('pdf-zoom-', '版本 '));
   if (hash) parts.push('建置 ' + hash);
@@ -1424,10 +1459,12 @@ function togglePerfPanel() {
     if (!perfPanel || !window.__pz) return;
     const p = __pz.perf();
     perfPanel.textContent = [
-      `${TILE_PX}px  頁成本 ${pageRenderCostMs}ms`,
+      `${buildSwName || '?'}  檔 ${session.fileMb}MB`,
+      `下載 ${session.fetchMs}ms  開檔→清 ${session.firstSharpMs}ms`,
+      `頁成本 ${pageRenderCostMs}ms  格 ${TILE_PX}px`,
       `格數 ${p.tileCount}  ${p.tileCacheMpx}MP  清晰 ${p.sharpness}`,
-      `延遲 ${p.sharpLatencyMs}ms  命中 ${p.cacheHits}  重試 ${p.reducedPasses}`,
-      `長任務 ${p.longTaskMaxMs}ms  低階機 ${p.lowMemory}`,
+      `上次延遲 ${session.lastSharpMs}ms  命中 ${p.cacheHits}`,
+      `長任務 ${p.longTaskMaxMs}ms  低階 ${p.lowMemory}  重試 ${p.reducedPasses}`,
     ].join('\n');
   }, 500);
 }
@@ -1486,10 +1523,12 @@ async function tryShared() {
   const urlFile = qs.get('file');
   if (urlFile) {
     try {
+      const fetchStart = performance.now();
       const r = await fetch(urlFile);
       if (r.ok) {
         const buf = await r.arrayBuffer();
-        await openPdf(new Uint8Array(buf), decodeURIComponent(urlFile.split('/').pop()));
+        lastFetchMs = Math.round(performance.now() - fetchStart);
+        await openPdf(new Uint8Array(buf), prettyName(urlFile.split('/').pop()));
         return;
       }
     } catch (e) { console.warn('url open failed', e); }
