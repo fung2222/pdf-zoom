@@ -237,11 +237,3 @@ body.hide-chrome #top > *, body.hide-chrome #bottom > * { pointer-events: none; 
   font-size: 12px;
   white-space: nowrap;
 }
-
-.build-info {
-  margin: 18px 0 6px;
-  text-align: center;
-  font-size: 11px;
-  letter-spacing: .02em;
-  color: var(--muted, rgba(150,150,150,.75));
-}
