@@ -1188,7 +1188,8 @@ document.getElementById('homeOpen').addEventListener('click', () => fileInput.cl
 document.getElementById('homeRecent').addEventListener('click', () => { homeMode='recent'; renderHome(); });
 document.getElementById('homeFavorites').addEventListener('click', () => { homeMode='favorites'; renderHome(); });
 document.getElementById('themeToggle').addEventListener('click', toggleTheme);
-document.getElementById('themeToggleReader').addEventListener('click', toggleTheme);
+const readerTheme = document.getElementById('themeToggleReader');
+if (readerTheme) readerTheme.addEventListener('click', toggleTheme);
 document.getElementById('backHome').addEventListener('click', closeReaderToHome);
 currentFavoriteBtn.addEventListener('click', toggleCurrentFavorite);
 document.getElementById('pick').addEventListener('click', () => fileInput.click());
@@ -1388,11 +1389,6 @@ async function renderHome() {
     const open = document.createElement('button');
     open.className = 'file-open';
     open.type = 'button';
-    const thumb = document.createElement('span');
-    thumb.className = 'file-thumb';
-    const tag = document.createElement('span');
-    tag.textContent = 'PDF';
-    thumb.append(tag);
     const title = document.createElement('span');
     title.className = 'file-name';
     title.textContent = file.name || 'document.pdf';
@@ -1400,7 +1396,7 @@ async function renderHome() {
     sub.className = 'file-date';
     const when = new Date(file.openedAt || Date.now());
     sub.textContent = `${when.getMonth() + 1} 月 ${when.getDate()} 日 · ${String(when.getHours()).padStart(2, '0')}:${String(when.getMinutes()).padStart(2, '0')}`;
-    open.append(thumb, title, sub);
+    open.append(title, sub);
     open.addEventListener('click', async () => {
       if (!file.blob) return;
       beginLoading('正在開啟文件');
