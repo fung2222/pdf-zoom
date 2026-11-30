@@ -172,6 +172,36 @@ const session = {
   fileMb: 0, fetchMs: 0, openMs: 0, firstSharpMs: 0,
   lastSharpMs: 0, zooms: [], pans: [], pages: 0,
 };
+// Persisted so the home screen can show the last run without the user having
+// to open a console or remember a gesture.
+function saveSessionSummary() {
+  try {
+    localStorage.setItem('pz-last-run', JSON.stringify({
+      name: lastFile && lastFile.name ? lastFile.name : 'PDF',
+      mb: session.fileMb,
+      fetchMs: session.fetchMs,
+      firstMs: session.firstSharpMs,
+      pageCostMs: pageRenderCostMs,
+      tilePx: TILE_PX,
+      at: Date.now(),
+    }));
+  } catch { /* private mode */ }
+}
+
+function renderLastRun() {
+  const el = document.getElementById('lastRun');
+  if (!el) return;
+  let rec = null;
+  try { rec = JSON.parse(localStorage.getItem('pz-last-run') || 'null'); } catch { /* ignore */ }
+  if (!rec || !rec.at) return;
+  const parts = [`上次：${rec.name}`, `${rec.mb}MB`];
+  if (rec.fetchMs) parts.push(`下載 ${(rec.fetchMs / 1000).toFixed(1)}s`);
+  if (rec.firstMs) parts.push(`首清 ${(rec.firstMs / 1000).toFixed(1)}s`);
+  if (rec.pageCostMs) parts.push(`頁成本 ${rec.pageCostMs}ms`);
+  el.textContent = parts.join(' · ');
+  el.hidden = false;
+}
+
 function recordSharp(when) {
   const ms = Math.round(when);
   session.lastSharpMs = ms;
@@ -521,6 +551,7 @@ function missingCells() {
 function noteFirstSharp(buffered, ctx, sharp) {
   if (buffered) return;
   recordSharp(stats.sharpLatencyMs || (performance.now() - session.openAt));
+  saveSessionSummary();
   if (ctx.firstShown) return;
   ctx.firstShown = true;
   stats.sharpAt = performance.now();
@@ -776,6 +807,7 @@ async function renderDetail({ buffered = false, showLoading = true } = {}) {
     if (showLoading) endLoading();
   }
   if (token === tileToken) {
+    if (!buffered) saveSessionSummary();
     lastRenderMs = Math.round(performance.now() - ctx.started);
     if (!buffered) lastRefineRenderMs = 0; else lastRefineRenderMs = lastRenderMs;
     scheduleIdlePrefetch(pageW, pageH);
@@ -1384,6 +1416,7 @@ function closeReaderToHome() {
   topEl.hidden = true;
   bottomEl.hidden = true;
   homeEl.hidden = false;
+  renderLastRun();
   renderHome();
 }
 
@@ -1537,5 +1570,6 @@ async function tryShared() {
   stage.hidden = true;
   topEl.hidden = true; bottomEl.hidden = true;
   homeEl.hidden = false;
+  renderLastRun();
   await renderHome();
 })();
