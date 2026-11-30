@@ -183,6 +183,8 @@ function saveSessionSummary() {
       firstMs: session.firstSharpMs,
       pageCostMs: pageRenderCostMs,
       tilePx: TILE_PX,
+      pages: session.pages,
+      error: session.error || '',
       at: Date.now(),
     }));
   } catch { /* private mode */ }
@@ -193,12 +195,19 @@ function renderLastRun() {
   if (!el) return;
   let rec = null;
   try { rec = JSON.parse(localStorage.getItem('pz-last-run') || 'null'); } catch { /* ignore */ }
-  if (!rec || !rec.at) return;
-  const parts = [`上次：${rec.name}`, `${rec.mb}MB`];
+  if (!rec || !rec.at) {
+    el.textContent = '未量到實測：開一次 PDF 就會自動記錄';
+    el.hidden = false;
+    return;
+  }
+  const parts = [rec.name || 'PDF', `${rec.mb}MB`];
+  if (rec.pages && rec.pages > 1) parts.push(`${rec.pages} 頁`);
   if (rec.fetchMs) parts.push(`下載 ${(rec.fetchMs / 1000).toFixed(1)}s`);
   if (rec.firstMs) parts.push(`首清 ${(rec.firstMs / 1000).toFixed(1)}s`);
+  else parts.push('未出清晰畫面');
   if (rec.pageCostMs) parts.push(`頁成本 ${rec.pageCostMs}ms`);
-  el.textContent = parts.join(' · ');
+  if (rec.error) parts.push(`開檔錯誤：${rec.error}`);
+  el.textContent = '上次：' + parts.join(' · ');
   el.hidden = false;
 }
 
@@ -1003,10 +1012,14 @@ stage.addEventListener('wheel', (e) => {
 async function openPdf(data, name, existingFileId = null) {
   const openId = ++documentGeneration;
   session.fileMb = +(data.byteLength / 1e6).toFixed(1);
+  session.name = name || 'document.pdf';
+  session.error = '';
   session.fetchMs = lastFetchMs;
   session.firstSharpMs = 0;
   session.lastSharpMs = 0;
   session.openAt = performance.now();
+  session.firstSharpMs = 0;
+  saveSessionSummary();   // even a failed or abandoned open leaves a trace
   pageRenderCostMs = 0;
   currentFileId = null;
   pageRequestId++;
@@ -1037,6 +1050,9 @@ async function openPdf(data, name, existingFileId = null) {
     if (oldPdf && oldPdf !== doc) { try { await oldPdf.destroy(); } catch {} }
     pageCount = doc.numPages;
     pageNum = 1;
+    session.pages = pageCount;
+    session.name = lastFile && lastFile.name;
+    saveSessionSummary();
     await loadPage(1, { keepView: false });
     topEl.hidden = false; bottomEl.hidden = false;
     pgLabel.hidden = false; fitBtn.hidden = false;
@@ -1057,6 +1073,8 @@ async function openPdf(data, name, existingFileId = null) {
   } catch (err) {
     if (openId === documentGeneration) {
       console.error(err);
+      session.error = (err && err.message) ? String(err.message).slice(0, 80) : String(err).slice(0, 80);
+      saveSessionSummary();
       alert('開唔到呢個 PDF：' + (err && err.message ? err.message : err));
       emptyEl.hidden = false;
     }
