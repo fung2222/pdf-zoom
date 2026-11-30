@@ -2,6 +2,10 @@ import * as pdfjsLib from '../vendor/pdf.min.mjs';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = new URL('../vendor/pdf.worker.min.mjs', import.meta.url).href;
 
+// Replaced with the commit sha when a build is published, so the phone can
+// show which code it is actually running.
+const BUILD = 'dev';
+
 const stage = document.getElementById('stage');
 const canvas = document.getElementById('view');   // retired: kept only as an anchor element
 const emptyEl = document.getElementById('empty');
@@ -1471,14 +1475,7 @@ async function showBuildInfo() {
     const res = await fetch('sw.js', { cache: 'no-store' });
     if (res.ok) sw = ((await res.text()).match(/const V = '([^']+)'/) || [])[1] || '';
   } catch { /* offline */ }
-  try {
-    const res = await fetch('js/app.js', { cache: 'no-store' });
-    if (res.ok && crypto && crypto.subtle) {
-      const src = await res.text();
-      const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(src));
-      hash = [...new Uint8Array(digest)].slice(0, 3).map((b) => b.toString(16).padStart(2, '0')).join('');
-    }
-  } catch { /* offline */ }
+  hash = BUILD;
   buildSwName = sw || buildSwName;
   const parts = [];
   if (sw) parts.push(sw.replace('pdf-zoom-', '版本 '));
