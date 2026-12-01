@@ -2,7 +2,7 @@ import { openDocument, warmup, engineStats, usingNative } from './render-engine.
 
 // Replaced with the commit sha when a build is published, so the phone can
 // show which code it is actually running.
-const BUILD = 'android-shell';
+const BUILD = '51f5b8f';
 
 const stage = document.getElementById('stage');
 const canvas = document.getElementById('view');   // retired: kept only as an anchor element
