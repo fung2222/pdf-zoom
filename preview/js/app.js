@@ -1,8 +1,8 @@
-import { openDocument, warmup, engineStats } from './pdfium-engine.js';
+import { openDocument, warmup, engineStats, usingNative } from './render-engine.js';
 
 // Replaced with the commit sha when a build is published, so the phone can
 // show which code it is actually running.
-const BUILD = 'a3c5ffa';
+const BUILD = 'android-shell';
 
 const stage = document.getElementById('stage');
 const canvas = document.getElementById('view');   // retired: kept only as an anchor element
@@ -1748,7 +1748,9 @@ async function tryShared() {
   void warmup();
   watchLongPress(document.querySelector('#home h1'));
   void showBuildInfo();
-  if ('serviceWorker' in navigator) {
+  // The Android shell serves everything from the APK; a service worker would
+  // only add a second cache layer there.
+  if ('serviceWorker' in navigator && !window.NativePdf) {
     const hadController = !!navigator.serviceWorker.controller;
     let refreshing = false;
     navigator.serviceWorker.addEventListener('controllerchange', () => {

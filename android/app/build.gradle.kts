@@ -6,6 +6,7 @@ plugins {
 android {
     namespace = "com.fung2222.pdfzoom"
     compileSdk = 34
+    buildToolsVersion = "36.0.0"
 
     defaultConfig {
         applicationId = "com.fung2222.pdfzoom"
@@ -15,6 +16,14 @@ android {
         versionName = "1.0.0"
     }
 
+    signingConfigs {
+        getByName("debug") {
+            storeFile = file("debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
     buildTypes {
         release {
             isMinifyEnabled = false
@@ -32,6 +41,7 @@ android {
 dependencies {
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("androidx.webkit:webkit:1.11.0")
+    implementation("androidx.activity:activity-ktx:1.9.2")
 
     // Google AdMob (banner) + the consent SDK Play requires for EEA users
     implementation("com.google.android.gms:play-services-ads:23.3.0")
@@ -55,9 +65,7 @@ val syncWebAssets by tasks.registering(Copy::class) {
         exclude("js/pdfium-engine.js")
         includeEmptyDirs = false
     }
-    from(webRoot) {
-        include("js/render-engine.js")
-    }
+
     into(layout.projectDirectory.dir("src/main/assets/web"))
 }
 

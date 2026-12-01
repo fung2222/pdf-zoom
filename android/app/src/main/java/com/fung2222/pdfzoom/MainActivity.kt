@@ -1,10 +1,14 @@
 package com.fung2222.pdfzoom
 
 import android.annotation.SuppressLint
+import android.net.Uri
 import android.os.Bundle
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.webkit.WebViewAssetLoader
 import androidx.webkit.WebViewClientCompat
@@ -22,6 +26,18 @@ class MainActivity : AppCompatActivity() {
     private lateinit var banner: AdView
     private lateinit var consentInformation: ConsentInformation
 
+    private var fileCallback: ValueCallback<Array<Uri>>? = null
+
+    // The web page's <input type=file> goes through here: without it, "開啟 PDF"
+    // would silently do nothing inside a WebView.
+    private val pickFile = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val callback = fileCallback
+        fileCallback = null
+        callback?.onReceiveValue(
+            WebChromeClient.FileChooserParams.parseResult(result.resultCode, result.data)
+        )
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -35,10 +51,28 @@ class MainActivity : AppCompatActivity() {
             javaScriptEnabled = true
             domStorageEnabled = true
             allowFileAccess = false
-            allowContentAccess = false
+            allowContentAccess = true
             mediaPlaybackRequiresUserGesture = true
         }
         webView.addJavascriptInterface(bridge, "NativePdf")
+
+        webView.webChromeClient = object : WebChromeClient() {
+            override fun onShowFileChooser(
+                view: WebView,
+                callback: ValueCallback<Array<Uri>>,
+                params: FileChooserParams
+            ): Boolean {
+                fileCallback?.onReceiveValue(null)
+                fileCallback = callback
+                return try {
+                    pickFile.launch(params.createIntent())
+                    true
+                } catch (err: Exception) {
+                    fileCallback = null
+                    false
+                }
+            }
+        }
 
         val assetLoader = WebViewAssetLoader.Builder()
             .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this))
@@ -71,9 +105,7 @@ class MainActivity : AppCompatActivity() {
             params,
             {
                 UserMessagingPlatform.loadAndShowConsentFormIfRequired(this) { formError ->
-                    if (formError == null) {
-                        startAds()
-                    }
+                    if (formError == null) startAds()
                 }
             },
             { /* consent info failed: stay ad-free rather than break the reader */ }
