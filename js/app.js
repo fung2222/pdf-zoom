@@ -2,7 +2,7 @@ import { openDocument, warmup, engineStats, usingNative } from './render-engine.
 
 // Replaced with the commit sha when a build is published, so the phone can
 // show which code it is actually running.
-const BUILD = '51f5b8f';
+const BUILD = 'v35';
 
 const stage = document.getElementById('stage');
 const canvas = document.getElementById('view');   // retired: kept only as an anchor element
@@ -29,28 +29,81 @@ function beginLoading(label = '載入中…') {
   if (loadingText) loadingText.textContent = label;
   if (loadingIndicator) loadingIndicator.hidden = false;
 }
+// Give the browser a frame to actually paint the spinner before we block the
+// main thread reading and parsing a 10 MB drawing.
+const nextPaint = () => new Promise((resolve) => {
+  requestAnimationFrame(() => setTimeout(resolve, 0));
+});
+
 function endLoading() {
   loadingCount = Math.max(0, loadingCount - 1);
   if (!loadingCount && loadingIndicator) loadingIndicator.hidden = true;
 }
 
-function applyTheme(theme) {
-  const next = theme === 'light' ? 'light' : 'dark';
-  document.documentElement.dataset.theme = next;
-  try { localStorage.setItem('pdf-zoom-theme', next); } catch {}
-  const label = next === 'dark' ? '☀ 明亮' : '☾ 黑暗';
-  const homeButton = document.getElementById('themeToggle');
-  const readerButton = document.getElementById('themeToggleReader');
-  if (homeButton) homeButton.textContent = label;
-  if (readerButton) readerButton.textContent = next === 'dark' ? '☀' : '☾';
+// Four backgrounds per mode, light and dark. Stored per device.
+const BG_PRESETS = {
+  dark: [['#0b0b0c', '墨黑'], ['#0e1420', '夜藍'], ['#14100d', '暖黑'], ['#0d1210', '墨綠']],
+  light: [['#f4f5f7', '紙白'], ['#fbf7ef', '米白'], ['#eef3f7', '冷白'], ['#f3f0f6', '淡紫']],
+};
+const themeState = { theme: 'dark', bg: 0 };
+
+function paintSwatches() {
+  const wrap = document.getElementById('bgSwatches');
+  if (!wrap) return;
+  const list = BG_PRESETS[themeState.theme];
+  wrap.replaceChildren(...list.map(([color, name], i) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.style.background = color;
+    b.title = name;
+    b.setAttribute('aria-label', name);
+    if (i === themeState.bg) b.classList.add('active');
+    b.addEventListener('click', () => applyTheme(themeState.theme, i));
+    return b;
+  }));
+}
+
+function applyTheme(theme, bg) {
+  themeState.theme = theme === 'light' ? 'light' : 'dark';
+  const list = BG_PRESETS[themeState.theme];
+  const index = bg === undefined ? themeState.bg : bg;
+  themeState.bg = Math.max(0, Math.min(list.length - 1, index | 0));
+  const color = list[themeState.bg][0];
+
+  document.documentElement.dataset.theme = themeState.theme;
+  document.documentElement.style.setProperty('--bg', color);
+  try {
+    localStorage.setItem('pdf-zoom-theme', themeState.theme);
+    localStorage.setItem('pdf-zoom-bg', String(themeState.bg));
+  } catch {}
+
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.content = next === 'dark' ? '#0b0b0c' : '#f4f5f7';
+  if (meta) meta.content = color;
+
+  for (const b of document.querySelectorAll('#themeSeg button')) {
+    b.classList.toggle('active', b.dataset.themeValue === themeState.theme);
+  }
+  paintSwatches();
 }
 
 function toggleTheme() {
-  applyTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
+  applyTheme(themeState.theme === 'dark' ? 'light' : 'dark', 0);
 }
-try { applyTheme(localStorage.getItem('pdf-zoom-theme') || 'dark'); } catch { applyTheme('dark'); }
+
+function openSettings(open) {
+  const sheet = document.getElementById('settingsSheet');
+  if (!sheet) return;
+  sheet.hidden = !open;
+  if (!open) return;
+  const info = document.getElementById('screenInfo');
+  if (info) info.textContent = `${Math.round(innerWidth)} × ${Math.round(innerHeight)} · ${DPR()}×`;
+  void showBuildInfo();
+}
+try {
+  const savedTheme = localStorage.getItem('pdf-zoom-theme');
+  const savedBg = parseInt(localStorage.getItem('pdf-zoom-bg') || '0', 10);
+  applyTheme(savedTheme || 'dark', Number.isFinite(savedBg) ? savedBg : 0);
+} catch { applyTheme('dark', 0); }
 
 const MAX_ZOOM_RATIO = 60;     // 6000% relative to fit-to-width
 function maxScale() { return fitScale * MAX_ZOOM_RATIO; }
@@ -294,6 +347,7 @@ function applyTransient() {
   const transform = `translate3d(${tx}px, ${ty}px, 0) scale(${s})`;
   previewLayer.style.transform = transform;
   detailLayer.style.transform = transform;
+  drawFindOverlay();
 }
 
 function cachePreview(n, frame) {
@@ -738,6 +792,8 @@ function scheduleIdlePrefetch(pageW, pageH) {
   }
 }
 
+let softRefineTimer = 0;
+
 async function renderDetail({ buffered = false, showLoading = true } = {}) {
   if (!pdf || !page || gestureActive) return;
   const doc = pdf;
@@ -752,9 +808,27 @@ async function renderDetail({ buffered = false, showLoading = true } = {}) {
   if (wantPx !== TILE_PX) { TILE_PX = wantPx; resetTiles(); }
 
   if (Math.abs(bucket - tileBucket) > 1e-4) {
-    // A new zoom level means a new pixel grid: the old cells cannot be reused.
-    resetTiles();
-    tileBucket = bucket;
+    // At 100% the page is a single big canvas. Repainting it on every small
+    // pinch is what made the fit view feel rough: keep the canvas we already
+    // have on screen (CSS stretches it a shade) and refine once the finger rests.
+    const ratio = tileBucket > 0 ? bucket / tileBucket : 0;
+    const softOk = singleViewMode() && tiles.size > 0 &&
+      ratio > 0.80 && ratio < 1.25 &&
+      [...tiles.values()].every((tl) => tl.quality >= 0.999);
+    if (!softOk) {
+      // A new zoom level means a new pixel grid: the old cells cannot be reused.
+      resetTiles();
+      tileBucket = bucket;
+    } else {
+      clearTimeout(softRefineTimer);
+      softRefineTimer = setTimeout(() => {
+        if (gestureActive || !pdf) return;
+        resetTiles();
+        tileBucket = quantizedScale();
+        renderDetail({ showLoading: false }).catch(() => {});
+      }, 900);
+      return;
+    }
   }
 
   const visible = visibleRect(pageW, pageH);
@@ -989,14 +1063,23 @@ stage.addEventListener('pointermove', (e) => {
     const rect = stage.getBoundingClientRect();
     const cx = (a.x + b.x) / 2 - rect.left;
     const cy = (a.y + b.y) / 2 - rect.top;
+
+    // Both fingers usually land almost on the same spot. Dividing by that tiny
+    // distance is what made the first spread leap straight to a random zoom, so
+    // keep re-baselining until they are clearly apart, then move in small steps.
+    if (dist < 56) {
+      pinchStart = { ...pinchStart, dist, cx, cy, s, tx, ty };
+      return;
+    }
     moved = 99;
-    const factor = dist / Math.max(12, pinchStart.dist);
-    // Keep the PDF point under the initial pinch midpoint under the moving midpoint.
+    const factor = Math.min(1.30, Math.max(0.77, dist / Math.max(56, pinchStart.dist)));
     const ns = Math.min(maxScale(), Math.max(fitScale * 0.8, pinchStart.s * factor));
     const k = ns / pinchStart.s;
+    // Keep the PDF point under the pinch midpoint under the moving midpoint.
     tx = cx - (pinchStart.cx - pinchStart.tx) * k;
     ty = cy - (pinchStart.cy - pinchStart.ty) * k;
     s = ns;
+    pinchStart = { dist, cx, cy, s, tx, ty };
     clampView();
     schedulePaint();
     flashZoom();
@@ -1080,6 +1163,7 @@ async function openPdf(data, name, existingFileId = null) {
   topEl.hidden = false;
   beginLoading('正在開啟 PDF');
   emptyEl.hidden = true;
+  await nextPaint();                 // let the spinner paint before we block
   // pdf.js TRANSFERS the buffer to its worker, so keep a copy for IndexedDB first
   // Keeping a second copy for the library costs real RAM on a phone: a 100MB
   // drawing would be 200MB before anything is drawn. Past 40MB we simply open
@@ -1218,9 +1302,18 @@ document.getElementById('openBtn').addEventListener('click', () => fileInput.cli
 document.getElementById('homeOpen').addEventListener('click', () => fileInput.click());
 document.getElementById('homeRecent').addEventListener('click', () => { homeMode='recent'; renderHome(); });
 document.getElementById('homeFavorites').addEventListener('click', () => { homeMode='favorites'; renderHome(); });
-document.getElementById('themeToggle').addEventListener('click', toggleTheme);
-const readerTheme = document.getElementById('themeToggleReader');
-if (readerTheme) readerTheme.addEventListener('click', toggleTheme);
+document.getElementById('settingsBtn').addEventListener('click', () => openSettings(true));
+document.getElementById('settingsClose').addEventListener('click', () => openSettings(false));
+document.getElementById('settingsSheet').addEventListener('click', (e) => {
+  if (e.target.id === 'settingsSheet') openSettings(false);
+});
+for (const b of document.querySelectorAll('#themeSeg button')) {
+  b.addEventListener('click', () => applyTheme(b.dataset.themeValue, 0));
+}
+document.getElementById('settingHome').addEventListener('click', () => {
+  openSettings(false);
+  closeReaderToHome();
+});
 document.getElementById('backHome').addEventListener('click', closeReaderToHome);
 currentFavoriteBtn.addEventListener('click', toggleCurrentFavorite);
 document.getElementById('pick').addEventListener('click', () => fileInput.click());
@@ -1244,6 +1337,13 @@ window.__pz = {
   state: () => ({ s, tx, ty, fitScale, pageNum, pageCount, cw, ch }),
   pan: (dx, dy) => { panDir = { x: dx, y: dy }; tx -= dx; ty -= dy; clampView(); render(); },
   zoomAt, fit: () => { fitWidth(); render(); }, nextPage, prevPage,
+  text: async (n) => {
+    const idx = n === undefined ? pageNum : n;
+    const pg = idx === pageNum ? page : (pdf ? await pdf.getPage(idx) : null);
+    if (!pg || !pg.getText) return null;
+    const layer = pg.getText();
+    return { chars: layer.text.length, sample: layer.text.slice(0, 140) };
+  },
   perf: () => {
     const canvases = [...detailLayer.querySelectorAll('canvas')];
     let mpx = 0;
@@ -1639,10 +1739,12 @@ let buildInfoShown = false;
 let buildSwName = '';
 async function showBuildInfo() {
   const el = document.getElementById('buildInfo');
-  if (!el || buildInfoShown) return;
-  buildInfoShown = true;
-  watchLongPress(el);
-  watchLongPress(zoomLabel);
+  if (!el) return;
+  if (!buildInfoShown) {
+    buildInfoShown = true;
+    watchLongPress(el);
+    watchLongPress(zoomLabel);
+  }
   let sw = '';
   let hash = '';
   try {
@@ -1740,6 +1842,192 @@ async function tryShared() {
     return false;
   }
 }
+
+/* ---------------- find in document ---------------- */
+
+const findBar = document.getElementById('findBar');
+const findInput = document.getElementById('findInput');
+const findCountEl = document.getElementById('findCount');
+const findOverlay = document.getElementById('findOverlay');
+const findState = { matches: [], index: -1, query: '', token: 0, busy: false };
+
+function mergeRects(boxes, start, end) {
+  const rects = [];
+  let run = null;
+  for (let i = start; i < end; i++) {
+    const x0 = boxes[i * 4], y0 = boxes[i * 4 + 1];
+    const x1 = boxes[i * 4 + 2], y1 = boxes[i * 4 + 3];
+    if (!(x1 > x0) || !(y1 > y0)) continue;
+    const sameLine = run && Math.abs(run.y1 - y1) < Math.max(3, (y1 - y0) * 0.6);
+    if (sameLine && x0 - run.x1 < Math.max(14, (y1 - y0) * 2)) {
+      run.x1 = Math.max(run.x1, x1);
+      run.y0 = Math.min(run.y0, y0);
+      run.y1 = Math.max(run.y1, y1);
+    } else {
+      if (run) rects.push(run);
+      run = { x0, y0, x1, y1 };
+    }
+  }
+  if (run) rects.push(run);
+  return rects;
+}
+
+function matchesInText(text, boxes, pageIndex, needle) {
+  const hay = text.toLowerCase();
+  const found = [];
+  let from = 0;
+  for (;;) {
+    const at = hay.indexOf(needle, from);
+    if (at < 0) break;
+    const rects = mergeRects(boxes, at, at + needle.length);
+    if (rects.length) found.push({ page: pageIndex, at, rects });
+    from = at + Math.max(1, needle.length);
+    if (found.length > 400) break;
+  }
+  return found;
+}
+
+async function runFind(rawQuery) {
+  const query = (rawQuery || '').trim().toLowerCase();
+  findState.query = query;
+  findState.matches = [];
+  findState.index = -1;
+  const token = ++findState.token;
+  drawFindOverlay();
+  if (!query || !pdf) { updateFindCount(); return; }
+
+  findState.busy = true;
+  updateFindCount('尋找中…');
+  const total = pageCount;
+  for (let n = 1; n <= total; n++) {
+    if (token !== findState.token) return;      // a newer search took over
+    let pg;
+    try { pg = n === pageNum ? page : await pdf.getPage(n); } catch { continue; }
+    if (!pg || !pg.getText) break;
+    let layer;
+    try { layer = pg.getText(); } catch { continue; }
+    if (layer && layer.text) {
+      findState.matches.push(...matchesInText(layer.text, layer.boxes, n, query));
+    }
+    await nextPaint();                           // keep the UI alive on big files
+    if (findState.matches.length > 400) break;
+  }
+  if (token !== findState.token) return;
+  findState.busy = false;
+  updateFindCount();
+  if (findState.matches.length) gotoMatch(0);
+  else drawFindOverlay();
+}
+
+function updateFindCount(text) {
+  if (text) {
+    findCountEl.textContent = text;
+    findCountEl.hidden = false;
+    return;
+  }
+  if (!findState.query) { findCountEl.hidden = true; return; }
+  if (!findState.matches.length) {
+    findCountEl.textContent = '冇結果';
+    findCountEl.hidden = false;
+    return;
+  }
+  findCountEl.textContent = `${findState.index + 1} / ${findState.matches.length}`;
+  findCountEl.hidden = false;
+}
+
+async function gotoMatch(index) {
+  const list = findState.matches;
+  if (!list.length) return;
+  const i = ((index % list.length) + list.length) % list.length;
+  findState.index = i;
+  const m = list[i];
+  if (m.page !== pageNum) {
+    await loadPage(m.page);
+    if (findState.index !== i) return;
+  }
+  const r = m.rects[0];
+  const cx = (r.x0 + r.x1) / 2;
+  const cy = (r.y0 + r.y1) / 2;
+  // Move the view, never re-zoom: the canvas already covers the page, so the
+  // jump is instant and can never land on an empty frame.
+  // Keep the current zoom: the canvas on screen already covers the page, so the
+  // jump is instant. Pinch in for a closer look.
+  tx = cw / 2 - cx * s;
+  ty = ch / 2 - cy * s;
+  clampView();
+  applyTransient();
+  updateHud();
+  drawFindOverlay();
+  updateFindCount();
+  scheduleDetailRender(true);
+}
+
+function drawFindOverlay() {
+  if (!findOverlay) return;
+  const dpr = DPR();
+  const w = Math.max(1, Math.round(cw * dpr));
+  const h = Math.max(1, Math.round(ch * dpr));
+  if (findOverlay.width !== w || findOverlay.height !== h) {
+    findOverlay.width = w;
+    findOverlay.height = h;
+  }
+  const g = findOverlay.getContext('2d');
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.clearRect(0, 0, w, h);
+  if (!findState.matches.length || !pdf) return;
+  g.scale(dpr, dpr);
+  for (let i = 0; i < findState.matches.length; i++) {
+    const m = findState.matches[i];
+    if (m.page !== pageNum) continue;
+    const current = i === findState.index;
+    g.fillStyle = current ? 'rgba(255, 93, 59, .30)' : 'rgba(255, 176, 32, .22)';
+    g.strokeStyle = current ? '#ff5d3b' : '#ffb020';
+    g.lineWidth = current ? 2 : 1.5;
+    for (const r of m.rects) {
+      const x = tx + r.x0 * s;
+      const y = ty + r.y0 * s;
+      const w2 = Math.max(2, (r.x1 - r.x0) * s);
+      const h2 = Math.max(2, (r.y1 - r.y0) * s);
+      g.fillRect(x, y, w2, h2);
+      g.strokeRect(x, y, w2, h2);
+    }
+  }
+}
+
+function openFind(open) {
+  findBar.hidden = !open;
+  if (!open) {
+    findState.matches = [];
+    findState.index = -1;
+    findState.query = '';
+    findState.token++;
+    findInput.value = '';
+    findCountEl.hidden = true;
+    drawFindOverlay();
+    return;
+  }
+  findInput.focus();
+  if (findInput.value) runFind(findInput.value);
+}
+
+let findTimer = 0;
+findInput.addEventListener('input', () => {
+  clearTimeout(findTimer);
+  findTimer = setTimeout(() => runFind(findInput.value), 260);
+});
+findInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    if (!findState.matches.length) runFind(findInput.value);
+    else gotoMatch(findState.index + (e.shiftKey ? -1 : 1));
+  }
+  if (e.key === 'Escape') openFind(false);
+});
+document.getElementById('findNext').addEventListener('click', () => gotoMatch(findState.index + 1));
+document.getElementById('findPrev').addEventListener('click', () => gotoMatch(findState.index - 1));
+document.getElementById('findClose').addEventListener('click', () => openFind(false));
+document.getElementById('searchBtn').addEventListener('click', () => openFind(findBar.hidden));
+if (usingNative) document.getElementById('searchBtn').hidden = true;
 
 /* ---------------- boot ---------------- */
 

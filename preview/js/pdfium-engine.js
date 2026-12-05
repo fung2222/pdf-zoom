@@ -89,6 +89,7 @@ function makePage(pdfium, raw, docPtr, index) {
   }
 
   let disposed = false;
+  let textCache = null;
 
   const page = {
     pagePtr,
@@ -117,11 +118,62 @@ function makePage(pdfium, raw, docPtr, index) {
       });
       return { promise, cancel() {} };
     },
+    // Text layer for the in-document search: PDFium returns one UTF-16 code
+    // unit per character plus a box in page points, which is all the highlighter
+    // needs. Cached because re-extracting a 150k-operator sheet is not free.
+    getText() {
+      if (textCache) return textCache;
+      if (disposed) return { text: '', boxes: [] };
+      const tp = pdfium.FPDFText_LoadPage(pagePtr);
+      if (!tp) {
+        textCache = { text: '', boxes: [] };
+        return textCache;
+      }
+      let out = { text: '', boxes: [] };
+      try {
+        const count = pdfium.FPDFText_CountChars(tp);
+        if (count > 0) {
+          const ptr = raw.wasmExports.malloc((count + 1) * 2);
+          const got = pdfium.FPDFText_GetText(tp, 0, count, ptr);
+          const units = new Uint16Array(count);
+          for (let i = 0; i < count; i++) units[i] = raw.HEAPU16[(ptr >> 1) + i];
+          let text = '';
+          const step = 8192;
+          for (let i = 0; i < count; i += step) {
+            text += String.fromCharCode.apply(null, units.subarray(i, Math.min(count, i + step)));
+          }
+          raw.wasmExports.free(ptr);
+          const boxPtr = raw.wasmExports.malloc(32);
+          const boxes = new Float64Array(count * 4);
+          for (let i = 0; i < count; i++) {
+            const ok = pdfium.FPDFText_GetCharBox(tp, i, boxPtr, boxPtr + 8, boxPtr + 16, boxPtr + 24);
+            if (!ok) continue;
+            const dv = new DataView(raw.HEAPU8.buffer, boxPtr, 32);
+            const left = dv.getFloat64(0, true);
+            const right = dv.getFloat64(8, true);
+            const bottom = dv.getFloat64(16, true);
+            const top = dv.getFloat64(24, true);
+            boxes[i * 4] = left;
+            boxes[i * 4 + 1] = height - top;
+            boxes[i * 4 + 2] = right;
+            boxes[i * 4 + 3] = height - bottom;
+          }
+          raw.wasmExports.free(boxPtr);
+          out = { text, boxes, count: got };
+        }
+      } catch (err) {
+        console.warn('text extract failed', err);
+      }
+      try { pdfium.FPDFText_ClosePage(tp); } catch {}
+      textCache = out;
+      return textCache;
+    },
     // Everything allocated for this page: scratch bitmap, the matrix/clip
     // buffers, and the PDFium page handle itself.
     dispose() {
       if (disposed) return;
       disposed = true;
+      textCache = null;
       try { if (bitmap.ptr) pdfium.FPDFBitmap_Destroy(bitmap.ptr); } catch {}
       bitmap = { w: 0, h: 0, ptr: 0 };
       try { raw.wasmExports.free(matPtr); } catch {}

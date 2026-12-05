@@ -4,7 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="theme-color" content="#0b0b0c">
-<title>PDF 閱讀器</title>
+<title>快圖 PDF 閱讀器</title>
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <link rel="stylesheet" href="css/app.css">
@@ -13,10 +14,15 @@
 <main id="home">
   <div class="home-head">
     <div>
-      <h1>PDF 閱讀器</h1>
+      <h1>快圖 PDF 閱讀器</h1>
       <p>精簡 · 快速 · 小巧</p>
     </div>
-    <button id="themeToggle" class="theme-toggle" type="button" aria-label="切換明亮或黑暗模式">☀ 明亮</button>
+    <button id="settingsBtn" class="theme-toggle" type="button" aria-label="設定">
+      <svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true">
+        <path fill="currentColor" d="M12 8.4a3.6 3.6 0 1 0 0 7.2 3.6 3.6 0 0 0 0-7.2zm0 5.7a2.1 2.1 0 1 1 0-4.2 2.1 2.1 0 0 1 0 4.2z"/>
+        <path fill="currentColor" d="M19.4 13.2c.04-.4.06-.8.06-1.2s-.02-.8-.06-1.2l2-1.5a.5.5 0 0 0 .12-.64l-1.9-3.3a.5.5 0 0 0-.6-.22l-2.3.94a7.3 7.3 0 0 0-2-1.16l-.35-2.45a.5.5 0 0 0-.5-.42h-3.8a.5.5 0 0 0-.5.42L9.2 4.9a7.3 7.3 0 0 0-2 1.16L4.9 5.12a.5.5 0 0 0-.6.22L2.4 8.66a.5.5 0 0 0 .12.64l2 1.5c-.04.4-.06.8-.06 1.2s.02.8.06 1.2l-2 1.5a.5.5 0 0 0-.12.64l1.9 3.3a.5.5 0 0 0 .6.22l2.3-.94c.6.48 1.27.87 2 1.16l.35 2.45a.5.5 0 0 0 .5.42h3.8a.5.5 0 0 0 .5-.42l.35-2.45c.73-.29 1.4-.68 2-1.16l2.3.94a.5.5 0 0 0 .6-.22l1.9-3.3a.5.5 0 0 0-.12-.64l-2-1.5z"/>
+      </svg>
+    </button>
   </div>
   <button id="homeOpen" class="home-open"><span>＋</span><span><strong>開啟 PDF</strong><small>從手機選擇檔案</small></span></button>
   <div class="home-tabs">
@@ -25,11 +31,11 @@
   </div>
   <h2 id="homeTitle">最近開啟</h2>
   <section id="homeList" class="file-grid" aria-live="polite"></section>
-  <p id="buildInfo" class="build-info" hidden></p>
 </main>
 
 <div id="stage" hidden>
   <canvas id="view"></canvas>
+  <canvas id="findOverlay"></canvas>
   <div id="drop" class="hint" hidden>放開即開</div>
   <div id="empty" hidden>
     <div class="circle">PDF</div>
@@ -44,6 +50,7 @@
   <button id="backHome" class="ghost" title="返回首頁">‹ 首頁</button>
   <button id="openBtn" class="ghost" title="開啟其他 PDF">開啟</button>
   <span id="pgLabel" class="pg" hidden>1 / 1</span>
+  <button id="searchBtn" class="ghost" title="尋找文字" hidden>尋找</button>
   <button id="favoriteBtn" class="ghost" title="收藏" hidden>☆</button>
   <button id="fitBtn" class="ghost" title="符合闊度" hidden>符合</button>
 </header>
@@ -57,6 +64,53 @@
   </div>
   <button id="next" class="nav" title="下一頁">›</button>
 </nav>
+
+<!-- find in document -->
+<div id="findBar" class="find-bar" hidden>
+  <input id="findInput" type="search" inputmode="search" placeholder="尋找圖內文字…" autocomplete="off">
+  <button id="findPrev" class="find-nav" type="button" title="上一個">‹</button>
+  <button id="findNext" class="find-nav" type="button" title="下一個">›</button>
+  <button id="findClose" class="find-nav" type="button" title="關閉">✕</button>
+</div>
+<div id="findCount" class="find-count" hidden></div>
+
+<!-- settings sheet -->
+<div id="settingsSheet" class="sheet" hidden>
+  <div class="sheet-card" role="dialog" aria-modal="true" aria-label="設定">
+    <div class="sheet-grip"></div>
+    <h2>設定</h2>
+
+    <div class="setting-row">
+      <span class="setting-label">外觀</span>
+      <div class="seg" id="themeSeg">
+        <button type="button" data-theme-value="light">明亮</button>
+        <button type="button" data-theme-value="dark" class="active">黑暗</button>
+      </div>
+    </div>
+
+    <div class="setting-row column">
+      <span class="setting-label">背景顏色</span>
+      <div class="swatches" id="bgSwatches"></div>
+    </div>
+
+    <div class="setting-row">
+      <span class="setting-label">螢幕</span>
+      <span class="setting-value" id="screenInfo">—</span>
+    </div>
+
+    <div class="setting-row">
+      <span class="setting-label">版本</span>
+      <span class="setting-value" id="buildInfo">—</span>
+    </div>
+
+    <div class="setting-row">
+      <span class="setting-label">主頁</span>
+      <button type="button" class="setting-action" id="settingHome">返回首頁</button>
+    </div>
+
+    <button type="button" class="sheet-close" id="settingsClose">完成</button>
+  </div>
+</div>
 
 <div id="loadingIndicator" class="loading-indicator" role="status" aria-live="polite" hidden>
   <span class="loading-ring" aria-hidden="true"></span>

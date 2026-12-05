@@ -1,7 +1,7 @@
 {
-  "name": "PDF 放大閱讀器",
-  "short_name": "PDF",
-  "description": "純開 PDF、放大到好大睇細節。",
+  "name": "快圖 PDF 閱讀器",
+  "short_name": "快圖 PDF",
+  "description": "開 PDF 即刻睇，放大到 6000% 都唔起格，內建文字尋找。",
   "lang": "zh-Hant-HK",
   "start_url": "./",
   "scope": "./",
