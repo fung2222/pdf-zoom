@@ -2,7 +2,7 @@ import { openDocument, warmup, engineStats, usingNative } from './render-engine.
 
 // Replaced with the commit sha when a build is published, so the phone can
 // show which code it is actually running.
-const BUILD = 'v35';
+const BUILD = 'v36';
 
 const stage = document.getElementById('stage');
 const canvas = document.getElementById('view');   // retired: kept only as an anchor element
@@ -303,6 +303,13 @@ detailLayer.id = 'detailLayer';
 detailLayer.style.cssText = 'position:absolute;inset:0;overflow:visible;pointer-events:none;transform-origin:0 0;will-change:transform;z-index:2;';
 stage.insertBefore(detailLayer, previewLayer.nextSibling);
 
+// Keeps the previous zoom level's canvases on screen until the new ones land, so
+// a pinch never flashes black (which read as "it jumped to the final size").
+const staleLayer = document.createElement('div');
+staleLayer.id = 'staleLayer';
+staleLayer.style.cssText = 'position:absolute;top:0;left:0;pointer-events:none;transform-origin:0 0;will-change:transform;z-index:1;';
+stage.insertBefore(staleLayer, previewLayer.nextSibling);
+
 let detailTask = null;
 let detailTimer = null;
 let detailGeneration = 0;
@@ -347,6 +354,7 @@ function applyTransient() {
   const transform = `translate3d(${tx}px, ${ty}px, 0) scale(${s})`;
   previewLayer.style.transform = transform;
   detailLayer.style.transform = transform;
+  staleLayer.style.transform = transform;
   drawFindOverlay();
 }
 
@@ -474,6 +482,16 @@ function tileKeyOf(bucket, i, j) {
   return bucket.toFixed(6) + ':' + i + ':' + j;
 }
 
+let staleTimer = 0;
+function clearStale() {
+  clearTimeout(staleTimer);
+  if (!staleLayer) return;
+  for (const cv of [...staleLayer.childNodes]) {
+    staleLayer.removeChild(cv);
+    try { cv.width = 0; cv.height = 0; } catch {}
+  }
+}
+
 function dropTile(tile) {
   if (!tile) return;
   const cv = tile.canvas;
@@ -497,8 +515,18 @@ function resetTiles() {
   tileToken++;
   if (tileTask) { try { tileTask.cancel(); } catch {} tileTask = null; }
   cancelIdlePrefetch();
-  for (const tile of [...tiles.values()]) dropTile(tile);
+  for (const tile of [...tiles.values()]) {
+    if (tile.canvas && staleLayer) {
+      staleLayer.appendChild(tile.canvas);       // keep the old picture visible
+      tile.canvas = null;
+      tilePixels -= tile.pixels || 0;
+    } else {
+      dropTile(tile);
+    }
+  }
   tiles.clear();
+  clearTimeout(staleTimer);
+  staleTimer = setTimeout(clearStale, 3000);
   tilePixels = 0;
   tileBucket = 0;
 }
@@ -870,7 +898,10 @@ async function renderDetail({ buffered = false, showLoading = true } = {}) {
   const previewFrame = previewCache.get(pageNo);
   const previewS = previewFrame && previewFrame.s ? previewFrame.s : 0;
   const previewBlur = previewS ? (bucket * DPR()) / previewS : 99;
-  const worthOverlay = previewBlur > 3 && missingArea > visibleArea * 0.5;
+  const hadSharp = staleLayer.childNodes.length > 0;
+  // A whole-page coarse pass costs a full operator walk; only pay for it when
+  // there is nothing sharp on screen to stretch in the meantime.
+  const worthOverlay = !hadSharp && previewBlur > 3 && missingArea > visibleArea * 0.5;
 
   let overlay = null;
   if (!buffered && missing.length > 1 && worthOverlay) {
@@ -1072,7 +1103,9 @@ stage.addEventListener('pointermove', (e) => {
       return;
     }
     moved = 99;
-    const factor = Math.min(1.30, Math.max(0.77, dist / Math.max(56, pinchStart.dist)));
+    // Track the fingers 1:1. The guard against a tiny starting distance lives
+    // above, so a wide sanity clamp is all that is needed here.
+    const factor = Math.min(1.9, Math.max(0.52, dist / Math.max(56, pinchStart.dist)));
     const ns = Math.min(maxScale(), Math.max(fitScale * 0.8, pinchStart.s * factor));
     const k = ns / pinchStart.s;
     // Keep the PDF point under the pinch midpoint under the moving midpoint.
@@ -1298,7 +1331,7 @@ fileInput.addEventListener('change', (e) => {
   handleFile(f);
 });
 
-document.getElementById('openBtn').addEventListener('click', () => fileInput.click());
+document.getElementById('openBtn').addEventListener('click', () => openFind(findBar.hidden));
 document.getElementById('homeOpen').addEventListener('click', () => fileInput.click());
 document.getElementById('homeRecent').addEventListener('click', () => { homeMode='recent'; renderHome(); });
 document.getElementById('homeFavorites').addEventListener('click', () => { homeMode='favorites'; renderHome(); });
@@ -2026,8 +2059,6 @@ findInput.addEventListener('keydown', (e) => {
 document.getElementById('findNext').addEventListener('click', () => gotoMatch(findState.index + 1));
 document.getElementById('findPrev').addEventListener('click', () => gotoMatch(findState.index - 1));
 document.getElementById('findClose').addEventListener('click', () => openFind(false));
-document.getElementById('searchBtn').addEventListener('click', () => openFind(findBar.hidden));
-if (usingNative) document.getElementById('searchBtn').hidden = true;
 
 /* ---------------- boot ---------------- */
 

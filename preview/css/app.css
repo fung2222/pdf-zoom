@@ -354,3 +354,10 @@ body.hide-chrome #top > *, body.hide-chrome #bottom > * { pointer-events: none; 
   pointer-events: none;
   z-index: 2;
 }
+
+/* while a zoom step re-renders, the previous picture stays on screen */
+#staleLayer { position: absolute; top: 0; left: 0; transform-origin: 0 0; z-index: 0; }
+#staleLayer canvas { position: absolute; }
+
+.ghost.icon { display: inline-flex; align-items: center; justify-content: center; padding: 0 10px; }
+.ghost.icon svg { display: block; }

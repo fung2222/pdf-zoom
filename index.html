@@ -48,9 +48,13 @@
 
 <header id="top" hidden>
   <button id="backHome" class="ghost" title="返回首頁">‹ 首頁</button>
-  <button id="openBtn" class="ghost" title="開啟其他 PDF">開啟</button>
+  <button id="openBtn" class="ghost icon" title="尋找／開啟" aria-label="尋找">
+    <svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true">
+      <circle cx="10.5" cy="10.5" r="6.2" fill="none" stroke="currentColor" stroke-width="1.9"/>
+      <path d="M15.2 15.2L20 20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>
+    </svg>
+  </button>
   <span id="pgLabel" class="pg" hidden>1 / 1</span>
-  <button id="searchBtn" class="ghost" title="尋找文字" hidden>尋找</button>
   <button id="favoriteBtn" class="ghost" title="收藏" hidden>☆</button>
   <button id="fitBtn" class="ghost" title="符合闊度" hidden>符合</button>
 </header>
