@@ -2,7 +2,7 @@ import { openDocument, warmup, engineStats, usingNative } from './render-engine.
 
 // Replaced with the commit sha when a build is published, so the phone can
 // show which code it is actually running.
-const BUILD = 'v36';
+const BUILD = 'v37';
 
 const stage = document.getElementById('stage');
 const canvas = document.getElementById('view');   // retired: kept only as an anchor element
@@ -40,70 +40,23 @@ function endLoading() {
   if (!loadingCount && loadingIndicator) loadingIndicator.hidden = true;
 }
 
-// Four backgrounds per mode, light and dark. Stored per device.
-const BG_PRESETS = {
-  dark: [['#0b0b0c', '墨黑'], ['#0e1420', '夜藍'], ['#14100d', '暖黑'], ['#0d1210', '墨綠']],
-  light: [['#f4f5f7', '紙白'], ['#fbf7ef', '米白'], ['#eef3f7', '冷白'], ['#f3f0f6', '淡紫']],
-};
-const themeState = { theme: 'dark', bg: 0 };
+// One switch: 明亮 / 黑暗. The exact colours live in css/app.css.
+function applyTheme(theme) {
+  const next = theme === 'light' ? 'light' : 'dark';
+  document.documentElement.dataset.theme = next;
 
-function paintSwatches() {
-  const wrap = document.getElementById('bgSwatches');
-  if (!wrap) return;
-  const list = BG_PRESETS[themeState.theme];
-  wrap.replaceChildren(...list.map(([color, name], i) => {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.style.background = color;
-    b.title = name;
-    b.setAttribute('aria-label', name);
-    if (i === themeState.bg) b.classList.add('active');
-    b.addEventListener('click', () => applyTheme(themeState.theme, i));
-    return b;
-  }));
-}
-
-function applyTheme(theme, bg) {
-  themeState.theme = theme === 'light' ? 'light' : 'dark';
-  const list = BG_PRESETS[themeState.theme];
-  const index = bg === undefined ? themeState.bg : bg;
-  themeState.bg = Math.max(0, Math.min(list.length - 1, index | 0));
-  const color = list[themeState.bg][0];
-
-  document.documentElement.dataset.theme = themeState.theme;
-  document.documentElement.style.setProperty('--bg', color);
-  try {
-    localStorage.setItem('pdf-zoom-theme', themeState.theme);
-    localStorage.setItem('pdf-zoom-bg', String(themeState.bg));
-  } catch {}
-
+  const label = document.getElementById('themeLabel');
+  if (label) label.textContent = next === 'dark' ? '明亮' : '黑暗';
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.content = color;
+  if (meta) meta.content = next === 'dark' ? '#0b0b0c' : '#f4f5f7';
 
-  for (const b of document.querySelectorAll('#themeSeg button')) {
-    b.classList.toggle('active', b.dataset.themeValue === themeState.theme);
-  }
-  paintSwatches();
+  try { localStorage.setItem('pdf-zoom-theme', next); } catch {}
 }
 
 function toggleTheme() {
-  applyTheme(themeState.theme === 'dark' ? 'light' : 'dark', 0);
+  applyTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
 }
-
-function openSettings(open) {
-  const sheet = document.getElementById('settingsSheet');
-  if (!sheet) return;
-  sheet.hidden = !open;
-  if (!open) return;
-  const info = document.getElementById('screenInfo');
-  if (info) info.textContent = `${Math.round(innerWidth)} × ${Math.round(innerHeight)} · ${DPR()}×`;
-  void showBuildInfo();
-}
-try {
-  const savedTheme = localStorage.getItem('pdf-zoom-theme');
-  const savedBg = parseInt(localStorage.getItem('pdf-zoom-bg') || '0', 10);
-  applyTheme(savedTheme || 'dark', Number.isFinite(savedBg) ? savedBg : 0);
-} catch { applyTheme('dark', 0); }
+try { applyTheme(localStorage.getItem('pdf-zoom-theme') || 'dark'); } catch { applyTheme('dark'); }
 
 const MAX_ZOOM_RATIO = 60;     // 6000% relative to fit-to-width
 function maxScale() { return fitScale * MAX_ZOOM_RATIO; }
@@ -1332,21 +1285,12 @@ fileInput.addEventListener('change', (e) => {
 });
 
 document.getElementById('openBtn').addEventListener('click', () => openFind(findBar.hidden));
+// Text search needs the wasm PDFium text layer; the native shell has none yet.
+if (usingNative) document.getElementById('openBtn').hidden = true;
 document.getElementById('homeOpen').addEventListener('click', () => fileInput.click());
 document.getElementById('homeRecent').addEventListener('click', () => { homeMode='recent'; renderHome(); });
 document.getElementById('homeFavorites').addEventListener('click', () => { homeMode='favorites'; renderHome(); });
-document.getElementById('settingsBtn').addEventListener('click', () => openSettings(true));
-document.getElementById('settingsClose').addEventListener('click', () => openSettings(false));
-document.getElementById('settingsSheet').addEventListener('click', (e) => {
-  if (e.target.id === 'settingsSheet') openSettings(false);
-});
-for (const b of document.querySelectorAll('#themeSeg button')) {
-  b.addEventListener('click', () => applyTheme(b.dataset.themeValue, 0));
-}
-document.getElementById('settingHome').addEventListener('click', () => {
-  openSettings(false);
-  closeReaderToHome();
-});
+document.getElementById('themeToggle').addEventListener('click', toggleTheme);
 document.getElementById('backHome').addEventListener('click', closeReaderToHome);
 currentFavoriteBtn.addEventListener('click', toggleCurrentFavorite);
 document.getElementById('pick').addEventListener('click', () => fileInput.click());
