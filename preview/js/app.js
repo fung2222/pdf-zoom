@@ -2,7 +2,7 @@ import { openDocument, warmup, engineStats, usingNative } from './render-engine.
 
 // Replaced with the commit sha when a build is published, so the phone can
 // show which code it is actually running.
-const BUILD = 'v37';
+const BUILD = 'v38';
 
 const stage = document.getElementById('stage');
 const canvas = document.getElementById('view');   // retired: kept only as an anchor element
@@ -267,6 +267,22 @@ let detailTask = null;
 let detailTimer = null;
 let detailGeneration = 0;
 
+// drawImage() throws when the source canvas is 0x0. Cached frames are zeroed
+// when released, so a stale cache hit used to kill the whole open.
+function safeDraw(ctx, src, ...rest) {
+  if (!ctx || !src) return false;
+  const w = src.width || src.naturalWidth || 0;
+  const h = src.height || src.naturalHeight || 0;
+  if (!w || !h) return false;
+  try {
+    ctx.drawImage(src, ...rest);
+    return true;
+  } catch (err) {
+    console.warn('draw skipped', err);
+    return false;
+  }
+}
+
 function releaseFrame(frame) {
   if (!frame || !frame.cv) return;
   try { frame.cv.width = 0; frame.cv.height = 0; } catch {}
@@ -364,6 +380,7 @@ async function ensurePreview(n) {
 function blitFrame(frame) {
   if (!page || !frame || !frame.cv) return;
   const vp = page.getViewport({ scale: 1 });
+  if (!frame.cv || !frame.cv.width || !frame.cv.height) return;
   previewLayer.width = frame.cv.width;
   previewLayer.height = frame.cv.height;
   previewLayer.style.width = vp.width + 'px';
@@ -372,7 +389,7 @@ function blitFrame(frame) {
   previewCtx.clearRect(0, 0, previewLayer.width, previewLayer.height);
   previewCtx.imageSmoothingEnabled = true;
   previewCtx.imageSmoothingQuality = 'high';
-  previewCtx.drawImage(frame.cv, 0, 0);
+  if (!safeDraw(previewCtx, frame.cv, 0, 0)) return;
   previewLayer.style.display = 'block';
   canvas.style.display = 'none';
   applyTransient();
@@ -1661,7 +1678,7 @@ async function saveSnapshotFrom(cv, pw, ph) {
     const c = document.createElement('canvas');
     c.width = w;
     c.height = h;
-    c.getContext('2d').drawImage(cv, 0, 0, w, h);
+    if (!safeDraw(c.getContext('2d'), cv, 0, 0, w, h)) return false;
     const blob = await new Promise((res) => c.toBlob(res, 'image/jpeg', 0.6));
     if (!blob) return false;
     await kvPut(snapshotKey(), { blob, pw, ph, at: Date.now() });
@@ -1685,7 +1702,7 @@ async function blitSnapshot() {
     previewCtx.clearRect(0, 0, previewLayer.width, previewLayer.height);
     previewCtx.imageSmoothingEnabled = true;
     previewCtx.imageSmoothingQuality = 'high';
-    previewCtx.drawImage(bmp, 0, 0);
+    if (!safeDraw(previewCtx, bmp, 0, 0)) return;
     previewLayer.style.display = 'block';
     canvas.style.display = 'none';
     applyTransient();
