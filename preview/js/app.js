@@ -1,8 +1,8 @@
-import { openDocument, warmup, engineStats, usingNative } from './render-engine.js';
+import { openDocument, warmup, engineStats, usingNative, releaseTextEngine } from './render-engine.js';
 
 // Replaced with the commit sha when a build is published, so the phone can
 // show which code it is actually running.
-const BUILD = 'v38';
+const BUILD = 'v39';
 
 const stage = document.getElementById('stage');
 const canvas = document.getElementById('view');   // retired: kept only as an anchor element
@@ -1302,8 +1302,6 @@ fileInput.addEventListener('change', (e) => {
 });
 
 document.getElementById('openBtn').addEventListener('click', () => openFind(findBar.hidden));
-// Text search needs the wasm PDFium text layer; the native shell has none yet.
-if (usingNative) document.getElementById('openBtn').hidden = true;
 document.getElementById('homeOpen').addEventListener('click', () => fileInput.click());
 document.getElementById('homeRecent').addEventListener('click', () => { homeMode='recent'; renderHome(); });
 document.getElementById('homeFavorites').addEventListener('click', () => { homeMode='favorites'; renderHome(); });
@@ -1335,7 +1333,7 @@ window.__pz = {
     const idx = n === undefined ? pageNum : n;
     const pg = idx === pageNum ? page : (pdf ? await pdf.getPage(idx) : null);
     if (!pg || !pg.getText) return null;
-    const layer = pg.getText();
+    const layer = await pg.getText();
     return { chars: layer.text.length, sample: layer.text.slice(0, 140) };
   },
   perf: () => {
@@ -1899,7 +1897,7 @@ async function runFind(rawQuery) {
     try { pg = n === pageNum ? page : await pdf.getPage(n); } catch { continue; }
     if (!pg || !pg.getText) break;
     let layer;
-    try { layer = pg.getText(); } catch { continue; }
+    try { layer = await pg.getText(); } catch { continue; }
     if (layer && layer.text) {
       findState.matches.push(...matchesInText(layer.text, layer.boxes, n, query));
     }
@@ -1990,6 +1988,7 @@ function drawFindOverlay() {
 
 function openFind(open) {
   findBar.hidden = !open;
+  if (!open && usingNative && releaseTextEngine) releaseTextEngine();
   if (!open) {
     findState.matches = [];
     findState.index = -1;

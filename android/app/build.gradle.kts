@@ -12,8 +12,8 @@ android {
         applicationId = "com.fung2222.pdfzoom"
         minSdk = 24
         targetSdk = 34
-        versionCode = 2
-        versionName = "1.1.0"
+        versionCode = 3
+        versionName = "1.2.0"
     }
 
     signingConfigs {
@@ -60,9 +60,10 @@ val syncWebAssets by tasks.registering(Copy::class) {
             "css/**",
             "js/**",
             "icons/**",
+            "vendor/pdfium/**",
         )
-        // the native shell renders through PdfRenderer: no wasm needed
-        exclude("js/pdfium-engine.js")
+        // wasm PDFium stays in the APK, but only for the text layer behind
+        // the find bar; all rendering is native.
         includeEmptyDirs = false
     }
 

@@ -49,8 +49,39 @@ function decodeBase64(base64) {
   return bytes;
 }
 
+// Android's PdfRenderer can only draw. For text search we lazily load the wasm
+// PDFium build (bundled in the APK) and read the text layer from a second copy of
+// the same bytes; it is closed as soon as the find bar is dismissed.
+let textDocPromise = null;
+let textBytes = null;
+
+async function textLayerFor(index) {
+  if (!textBytes) return null;
+  if (!textDocPromise) {
+    textDocPromise = (async () => {
+      const mod = await import('./pdfium-engine.js');
+      return mod.openDocument(textBytes.slice(0));
+    })();
+  }
+  const doc = await textDocPromise;
+  const page = await doc.getPage(index + 1);
+  return page.getText ? page.getText() : null;
+}
+
+export async function releaseTextEngine() {
+  const pending = textDocPromise;
+  textDocPromise = null;
+  textBytes = null;
+  if (!pending) return;
+  try {
+    const doc = await pending;
+    if (doc && doc.destroy) await doc.destroy();
+  } catch { /* ignore */ }
+}
+
 async function openNative(data) {
   const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
+  textBytes = bytes;
   const CHUNK = 512 * 1024;
 
   if (!bridge.beginDocument(bytes.length)) throw new Error('原生引擎未能建立文件');
@@ -71,6 +102,10 @@ async function openNative(data) {
       view: [0, 0, width, height],
       getViewport({ scale = 1 } = {}) {
         return { width: width * scale, height: height * scale, scale };
+      },
+      // Text comes from wasm; drawing stays native.
+      getText() {
+        return textLayerFor(index);
       },
       render({ canvasContext, viewport, transform }) {
         const scale = viewport && viewport.scale ? viewport.scale : 1;
