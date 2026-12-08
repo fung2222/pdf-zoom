@@ -2,7 +2,7 @@ import { openDocument, warmup, engineStats, usingNative, releaseTextEngine } fro
 
 // Replaced with the commit sha when a build is published, so the phone can
 // show which code it is actually running.
-const BUILD = 'v41';
+const BUILD = 'v42';
 
 const stage = document.getElementById('stage');
 const canvas = document.getElementById('view');   // retired: kept only as an anchor element
@@ -1851,7 +1851,7 @@ window.__pzOpenPending = async () => {
   // ~20 synchronous base64 bridge calls.
   let bytes = null;
   try {
-    const res = await fetch('/incoming.pdf', { cache: 'no-store' });
+    const res = await fetch('/incoming/file.pdf', { cache: 'no-store' });
     if (res.ok) bytes = new Uint8Array(await res.arrayBuffer());
   } catch { /* fall back below */ }
 
