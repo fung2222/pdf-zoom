@@ -77,6 +77,16 @@ class MainActivity : AppCompatActivity() {
 
         val assetLoader = WebViewAssetLoader.Builder()
             .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this))
+            // The PDF handed over by WhatsApp is streamed to the page directly:
+            // pushing it through base64 bridge calls took seconds on a 10MB file.
+            .addPathHandler("/incoming.pdf") { _ ->
+                val file = if (::bridge.isInitialized) bridge.incomingFile() else null
+                if (file == null) {
+                    WebResourceResponse("text/plain", "utf-8", 404, "Not Found", emptyMap(), null)
+                } else {
+                    WebResourceResponse("application/pdf", null, java.io.FileInputStream(file))
+                }
+            }
             .build()
 
         webView.webViewClient = object : WebViewClientCompat() {

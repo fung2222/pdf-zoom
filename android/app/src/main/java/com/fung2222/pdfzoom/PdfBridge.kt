@@ -104,6 +104,9 @@ class PdfBridge(context: Context) {
         }
     }
 
+    /** The staged file, streamed straight to the WebView (no base64 hop). */
+    fun incomingFile(): File? = incoming?.takeIf { it.exists() }
+
     @JavascriptInterface
     @Synchronized
     fun pendingName(): String = incomingName

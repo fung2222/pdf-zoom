@@ -2,7 +2,7 @@ import { openDocument, warmup, engineStats, usingNative, releaseTextEngine } fro
 
 // Replaced with the commit sha when a build is published, so the phone can
 // show which code it is actually running.
-const BUILD = 'v40';
+const BUILD = 'v41';
 
 const stage = document.getElementById('stage');
 const canvas = document.getElementById('view');   // retired: kept only as an anchor element
@@ -1846,18 +1846,30 @@ window.__pzOpenPending = async () => {
   const size = Number(np.pendingSize()) || 0;
   if (!size) return false;
   const name = (np.pendingName && np.pendingName()) || 'document.pdf';
-  const bytes = new Uint8Array(size);
-  let off = 0;
-  while (off < size) {
-    const b64 = np.pendingChunk(off, Math.min(512 * 1024, size - off));
-    if (!b64) break;
-    const bin = atob(b64);
-    for (let i = 0; i < bin.length; i++) bytes[off + i] = bin.charCodeAt(i);
-    off += bin.length;
+
+  // The shell streams the staged file, so this is a normal download instead of
+  // ~20 synchronous base64 bridge calls.
+  let bytes = null;
+  try {
+    const res = await fetch('/incoming.pdf', { cache: 'no-store' });
+    if (res.ok) bytes = new Uint8Array(await res.arrayBuffer());
+  } catch { /* fall back below */ }
+
+  if (!bytes || !bytes.length) {
+    bytes = new Uint8Array(size);
+    let off = 0;
+    while (off < size) {
+      const b64 = np.pendingChunk(off, Math.min(512 * 1024, size - off));
+      if (!b64) break;
+      const bin = atob(b64);
+      for (let i = 0; i < bin.length; i++) bytes[off + i] = bin.charCodeAt(i);
+      off += bin.length;
+    }
+    bytes = bytes.subarray(0, off);
   }
   if (np.clearPending) np.clearPending();
-  if (!off) return false;
-  await handleFile(new File([bytes.subarray(0, off)], name, { type: 'application/pdf' }));
+  if (!bytes.length) return false;
+  await handleFile(new File([bytes], name, { type: 'application/pdf' }));
   return true;
 };
 
