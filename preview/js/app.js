@@ -2,7 +2,7 @@ import { openDocument, warmup, engineStats, usingNative, releaseTextEngine } fro
 
 // Replaced with the commit sha when a build is published, so the phone can
 // show which code it is actually running.
-const BUILD = 'v39';
+const BUILD = 'v40';
 
 const stage = document.getElementById('stage');
 const canvas = document.getElementById('view');   // retired: kept only as an anchor element
@@ -1834,6 +1834,32 @@ async function tryShared() {
     return false;
   }
 }
+
+/* ---------------- files opened from another app ---------------- */
+
+// WhatsApp / Files pass a content:// URI to the Android shell; it stages the
+// bytes in cache and calls this. We pull them in 512KB chunks (a 10MB base64
+// string in one go would be a 13MB JS string).
+window.__pzOpenPending = async () => {
+  const np = window.NativePdf;
+  if (!np || !np.pendingSize) return false;
+  const size = Number(np.pendingSize()) || 0;
+  if (!size) return false;
+  const name = (np.pendingName && np.pendingName()) || 'document.pdf';
+  const bytes = new Uint8Array(size);
+  let off = 0;
+  while (off < size) {
+    const b64 = np.pendingChunk(off, Math.min(512 * 1024, size - off));
+    if (!b64) break;
+    const bin = atob(b64);
+    for (let i = 0; i < bin.length; i++) bytes[off + i] = bin.charCodeAt(i);
+    off += bin.length;
+  }
+  if (np.clearPending) np.clearPending();
+  if (!off) return false;
+  await handleFile(new File([bytes.subarray(0, off)], name, { type: 'application/pdf' }));
+  return true;
+};
 
 /* ---------------- find in document ---------------- */
 

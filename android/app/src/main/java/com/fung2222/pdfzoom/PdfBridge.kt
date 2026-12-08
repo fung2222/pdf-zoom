@@ -1,6 +1,7 @@
 package com.fung2222.pdfzoom
 
 import android.content.Context
+import android.net.Uri
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -68,6 +69,74 @@ class PdfBridge(context: Context) {
             closeQuietly()
             false
         }
+    }
+
+    // ---- files handed over by WhatsApp / Files ("open with") ----
+
+    private var incoming: File? = null
+    private var incomingName: String = ""
+
+    @Synchronized
+    fun stageIncoming(uri: Uri, resolver: android.content.ContentResolver): Boolean {
+        return try {
+            val name = queryName(resolver, uri) ?: "document.pdf"
+            val file = File(appContext.cacheDir, "incoming.pdf")
+            resolver.openInputStream(uri)?.use { input ->
+                file.outputStream().use { output -> input.copyTo(output, 256 * 1024) }
+            } ?: return false
+            incoming?.delete()
+            incoming = file
+            incomingName = name
+            true
+        } catch (err: Exception) {
+            false
+        }
+    }
+
+    private fun queryName(resolver: android.content.ContentResolver, uri: Uri): String? {
+        return try {
+            resolver.query(uri, null, null, null, null)?.use { cursor ->
+                val idx = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                if (idx >= 0 && cursor.moveToFirst()) cursor.getString(idx) else null
+            }
+        } catch (err: Exception) {
+            uri.lastPathSegment
+        }
+    }
+
+    @JavascriptInterface
+    @Synchronized
+    fun pendingName(): String = incomingName
+
+    @JavascriptInterface
+    @Synchronized
+    fun pendingSize(): Int = incoming?.length()?.toInt() ?: 0
+
+    /** Returns a base64 slice of the handed-over file, so JS can pull it in pieces. */
+    @JavascriptInterface
+    @Synchronized
+    fun pendingChunk(offset: Int, length: Int): String {
+        val file = incoming ?: return ""
+        return try {
+            java.io.RandomAccessFile(file, "r").use { raf ->
+                raf.seek(offset.toLong())
+                val take = minOf(length, (file.length() - offset).toInt())
+                if (take <= 0) return ""
+                val buf = ByteArray(take)
+                raf.readFully(buf)
+                Base64.encodeToString(buf, Base64.NO_WRAP)
+            }
+        } catch (err: Exception) {
+            ""
+        }
+    }
+
+    @JavascriptInterface
+    @Synchronized
+    fun clearPending() {
+        try { incoming?.delete() } catch (_: Exception) {}
+        incoming = null
+        incomingName = ""
     }
 
     @JavascriptInterface

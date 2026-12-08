@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <rect width="512" height="512" rx="116" fill="#08080a"/>
+  <rect x="30" y="30" width="452" height="452" rx="94" fill="none" stroke="#ffffff" stroke-width="5" opacity="0.40"/>
+
+  <!-- sheet of paper -->
+  <path d="M150 96h150l62 62v232a28 28 0 0 1-28 28H150a28 28 0 0 1-28-28V124a28 28 0 0 1 28-28z" fill="#ffffff"/>
+  <path d="M300 96l62 62h-62z" fill="#08080a"/>
+
+  <!-- text lines on the sheet -->
+  <g fill="#08080a">
+    <rect x="166" y="150" width="112" height="11" rx="5.5"/>
+    <rect x="166" y="180" width="86" height="11" rx="5.5"/>
+    <rect x="166" y="210" width="100" height="11" rx="5.5"/>
+    <rect x="166" y="240" width="64" height="11" rx="5.5"/>
+  </g>
+
+  <!-- lens -->
+  <circle cx="298" cy="298" r="126" fill="#ffffff" stroke="#08080a" stroke-width="18"/>
+  <circle cx="298" cy="298" r="92" fill="none" stroke="#08080a" stroke-width="10" stroke-dasharray="24 13"/>
+  <circle cx="298" cy="298" r="58" fill="none" stroke="#08080a" stroke-width="10"/>
+  <circle cx="298" cy="298" r="23" fill="#08080a"/>
+
+  <!-- handle -->
+  <path d="M384 384L450 450" stroke="#ffffff" stroke-width="34" stroke-linecap="round"/>
+</svg>

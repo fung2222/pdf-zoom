@@ -2,6 +2,7 @@ package com.fung2222.pdfzoom
 
 import android.annotation.SuppressLint
 import android.net.Uri
+import android.content.Intent
 import android.os.Bundle
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -83,9 +84,14 @@ class MainActivity : AppCompatActivity() {
                 view: WebView,
                 request: WebResourceRequest
             ): WebResourceResponse? = assetLoader.shouldInterceptRequest(request.url)
+
+            override fun onPageFinished(view: WebView, url: String) {
+                deliverIncoming()
+            }
         }
 
         webView.loadUrl("https://appassets.androidplatform.net/assets/web/index.html")
+        captureIncoming(intent)
 
         requestConsentThenStartAds()
     }
@@ -116,6 +122,35 @@ class MainActivity : AppCompatActivity() {
         MobileAds.initialize(this) {
             banner.loadAd(AdRequest.Builder().build())
         }
+    }
+
+    private fun captureIncoming(intent: Intent?) {
+        val uri = intent?.data ?: intent?.getParcelableExtra<android.net.Uri>(Intent.EXTRA_STREAM)
+        if (uri != null) bridge.stageIncoming(uri, contentResolver)
+    }
+
+    /** Hand a WhatsApp / Files PDF to the web layer once it is ready. */
+    private fun deliverIncoming() {
+        deliverIncoming(0)
+    }
+
+    private fun deliverIncoming(attempt: Int) {
+        if (!::bridge.isInitialized || bridge.pendingSize() <= 0) return
+        if (attempt > 10) return
+        webView.evaluateJavascript(
+            "(window.__pzOpenPending ? window.__pzOpenPending() : false)"
+        ) { result ->
+            if (result != "true" && bridge.pendingSize() > 0) {
+                webView.postDelayed({ deliverIncoming(attempt + 1) }, 400)
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        captureIncoming(intent)
+        deliverIncoming()
     }
 
     override fun onDestroy() {
