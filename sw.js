@@ -1,4 +1,4 @@
-const V = 'pdf-zoom-v42';
+const V = 'pdf-zoom-v43';
 const SHELL = [
   './',
   'index.html',

@@ -2,7 +2,7 @@ import { openDocument, warmup, engineStats, usingNative, releaseTextEngine } fro
 
 // Replaced with the commit sha when a build is published, so the phone can
 // show which code it is actually running.
-const BUILD = 'v42';
+const BUILD = 'v43';
 
 const stage = document.getElementById('stage');
 const canvas = document.getElementById('view');   // retired: kept only as an anchor element
@@ -485,6 +485,7 @@ function resetTiles() {
   tileToken++;
   if (tileTask) { try { tileTask.cancel(); } catch {} tileTask = null; }
   cancelIdlePrefetch();
+  clearStale();                       // a second reset must not stack layers
   for (const tile of [...tiles.values()]) {
     if (tile.canvas && staleLayer) {
       staleLayer.appendChild(tile.canvas);       // keep the old picture visible
@@ -1117,8 +1118,12 @@ function endPointer(e) {
       }
       tapInfo = { t: now, x: e.clientX, y: e.clientY };
       // single tap toggles chrome
-      document.body.classList.toggle('hide-chrome');
-      showChrome();
+      if (document.body.classList.contains('hide-chrome')) {
+        showChrome();
+      } else {
+        clearTimeout(chromeTimer);
+        document.body.classList.add('hide-chrome');
+      }
     }
     render({ immediate: true });
     showChrome();
@@ -1165,6 +1170,10 @@ async function openPdf(data, name, existingFileId = null) {
   stage.hidden = false;
   topEl.hidden = false;
   beginLoading('正在開啟 PDF');
+  findState.matches = [];
+  findState.index = -1;
+  findState.token++;
+  drawFindOverlay();
   emptyEl.hidden = true;
   await nextPaint();                 // let the spinner paint before we block
   // pdf.js TRANSFERS the buffer to its worker, so keep a copy for IndexedDB first
@@ -1228,6 +1237,7 @@ async function loadPage(n, { keepView = true } = {}) {
   const requestId = ++pageRequestId;
   primeGeneration++;
   cancelHiRender();
+  clearStale();
   let nextPage;
   try { nextPage = await doc.getPage(n); } catch (err) {
     if (requestId === pageRequestId) console.warn('page load failed', err);
@@ -1239,7 +1249,7 @@ async function loadPage(n, { keepView = true } = {}) {
   resetTiles();
   detailLayer.replaceChildren();
   if (!keepView) { fitWidth(); }
-  else { fitWidth(true); }
+  else { clampView(); }
   // If the page fits on screen, one render covers everything: a separate
   // whole-page preview would just rasterise the same content twice.
   const fits = pageFitsScreen();
@@ -1317,6 +1327,7 @@ fitBtn.addEventListener('click', () => { fitWidth(); render({ immediate: true })
 
 window.addEventListener('keydown', (e) => {
   if (!pdf) return;
+  if (e.target && e.target.closest && e.target.closest('input,textarea,[contenteditable]')) return;
   if (e.key === 'ArrowRight' || e.key === 'PageDown') nextPage();
   if (e.key === 'ArrowLeft' || e.key === 'PageUp') prevPage();
   if (e.key === '+' || e.key === '=') { zoomAt(cw / 2, ch / 2, 1.4); render({ immediate: true }); }
@@ -1574,7 +1585,18 @@ async function toggleCurrentFavorite() {
   tx.oncomplete = updateFavoriteButton;
 }
 
-function closeReaderToHome() {
+async function closeReaderToHome() {
+  resetTiles();
+  previewCache.clear();
+  findState.matches = [];
+  findState.index = -1;
+  findState.token++;
+  findState.query = '';
+  drawFindOverlay();
+  const doc = pdf;
+  pdf = null;
+  page = null;
+  if (doc && doc.destroy) { try { await doc.destroy(); } catch {} }
   document.body.classList.remove('hide-chrome');
   cancelHiRender();
   stage.hidden = true;
@@ -1841,8 +1863,18 @@ async function tryShared() {
 // bytes in cache and calls this. We pull them in 512KB chunks (a 10MB base64
 // string in one go would be a 13MB JS string).
 window.__pzOpenPending = async () => {
+  if (window.__pzOpening) return false;      // native side may retry
   const np = window.NativePdf;
   if (!np || !np.pendingSize) return false;
+  window.__pzOpening = true;
+  try {
+    return await openPendingFile(np);
+  } finally {
+    window.__pzOpening = false;
+  }
+};
+
+async function openPendingFile(np) {
   const size = Number(np.pendingSize()) || 0;
   if (!size) return false;
   const name = (np.pendingName && np.pendingName()) || 'document.pdf';
@@ -1944,6 +1976,9 @@ async function runFind(rawQuery) {
   }
   if (token !== findState.token) return;
   findState.busy = false;
+  if (page && page.isDisposed && page.isDisposed()) {
+    await loadPage(pageNum);                    // engine evicted the page we were on
+  }
   updateFindCount();
   if (findState.matches.length) gotoMatch(0);
   else drawFindOverlay();
@@ -1992,8 +2027,11 @@ async function gotoMatch(index) {
   scheduleDetailRender(true);
 }
 
+let findOverlayBlank = true;
+
 function drawFindOverlay() {
   if (!findOverlay) return;
+  if (!findState.matches.length && findOverlayBlank) return;
   const dpr = DPR();
   const w = Math.max(1, Math.round(cw * dpr));
   const h = Math.max(1, Math.round(ch * dpr));
@@ -2004,7 +2042,11 @@ function drawFindOverlay() {
   const g = findOverlay.getContext('2d');
   g.setTransform(1, 0, 0, 1, 0, 0);
   g.clearRect(0, 0, w, h);
-  if (!findState.matches.length || !pdf) return;
+  if (!findState.matches.length || !pdf) {
+    findOverlayBlank = true;
+    return;
+  }
+  findOverlayBlank = false;
   g.scale(dpr, dpr);
   for (let i = 0; i < findState.matches.length; i++) {
     const m = findState.matches[i];
@@ -2072,6 +2114,7 @@ document.getElementById('findClose').addEventListener('click', () => openFind(fa
     let refreshing = false;
     navigator.serviceWorker.addEventListener('controllerchange', () => {
       if (!hadController || refreshing) return;   // don't reload on first install
+      if (pdf) return;                            // never reload mid-document
       refreshing = true;
       location.reload();
     });

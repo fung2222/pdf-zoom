@@ -99,6 +99,7 @@ function makePage(pdfium, raw, docPtr, index) {
     getViewport({ scale = 1 } = {}) {
       return { width: width * scale, height: height * scale, scale };
     },
+    isDisposed: () => disposed,
     get widthPt() { return width; },
     get heightPt() { return height; },
     render({ canvasContext, viewport, transform }) {
@@ -112,6 +113,7 @@ function makePage(pdfium, raw, docPtr, index) {
       const promise = new Promise((resolve) => {
         // Yield once so the caller can finish setting up before we block.
         setTimeout(() => {
+          if (disposed) { resolve(); return; }   // page was closed while queued
           try { paint(canvasContext, pw, ph, x0, y0, scale); } catch (err) { console.warn('pdfium paint failed', err); }
           resolve();
         }, 0);

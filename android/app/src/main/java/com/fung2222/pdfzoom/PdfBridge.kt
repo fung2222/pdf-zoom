@@ -27,7 +27,19 @@ class PdfBridge(context: Context) {
     private var staging: File? = null
     private var descriptor: ParcelFileDescriptor? = null
     private var renderer: PdfRenderer? = null
-    private val openPages = HashMap<Int, PdfRenderer.Page>()
+    // LRU page handles: the oldest is closed, never the one being rendered.
+    private val openPages = object : LinkedHashMap<Int, PdfRenderer.Page>(4, 0.75f, true) {}
+    private var scratch: Bitmap? = null
+    private val jpegOut = ByteArrayOutputStream(256 * 1024)
+
+    private fun reusableBitmap(w: Int, h: Int): Bitmap {
+        val current = scratch
+        if (current != null && current.width == w && current.height == h && !current.isRecycled) return current
+        try { current?.recycle() } catch (_: Throwable) {}
+        val fresh = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        scratch = fresh
+        return fresh
+    }
 
     @JavascriptInterface
     @Synchronized
@@ -76,21 +88,35 @@ class PdfBridge(context: Context) {
     private var incoming: File? = null
     private var incomingName: String = ""
 
-    @Synchronized
+    /**
+     * Copies the handed-over PDF into cache. Deliberately NOT @Synchronized: the
+     * copy can take seconds and the same lock guards renderTile.
+     */
     fun stageIncoming(uri: Uri, resolver: android.content.ContentResolver): Boolean {
-        return try {
-            val name = queryName(resolver, uri) ?: "document.pdf"
-            val file = File(appContext.cacheDir, "incoming.pdf")
-            resolver.openInputStream(uri)?.use { input ->
-                file.outputStream().use { output -> input.copyTo(output, 256 * 1024) }
-            } ?: return false
-            incoming?.delete()
+        // A fresh file every time: reusing one name meant the second share
+        // deleted the file it had just written.
+        val file = try {
+            File.createTempFile("incoming-", ".pdf", appContext.cacheDir)
+        } catch (err: Exception) {
+            return false
+        }
+        try {
+            val input = resolver.openInputStream(uri) ?: run { file.delete(); return false }
+            input.use { source ->
+                file.outputStream().use { out -> source.copyTo(out, 256 * 1024) }
+            }
+        } catch (err: Exception) {
+            file.delete()
+            return false
+        }
+        val name = queryName(resolver, uri) ?: "document.pdf"
+        synchronized(this) {
+            val previous = incoming
             incoming = file
             incomingName = name
-            true
-        } catch (err: Exception) {
-            false
+            previous?.takeIf { it != file }?.delete()
         }
+        return true
     }
 
     private fun queryName(resolver: android.content.ContentResolver, uri: Uri): String? {
@@ -105,6 +131,7 @@ class PdfBridge(context: Context) {
     }
 
     /** The staged file, streamed straight to the WebView (no base64 hop). */
+    @Synchronized
     fun incomingFile(): File? = incoming?.takeIf { it.exists() }
 
     @JavascriptInterface
@@ -160,27 +187,26 @@ class PdfBridge(context: Context) {
     @JavascriptInterface
     @Synchronized
     fun renderTile(index: Int, x: Float, y: Float, scale: Float, w: Int, h: Int): String {
+        // The page asks for canvas.width/height; a bogus value would allocate a
+        // giant bitmap and kill the process.
+        if (w <= 0 || h <= 0 || w.toLong() * h.toLong() > 4_000_000L) return ""
         val page = page(index) ?: return ""
         return try {
-            val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            val bitmap = reusableBitmap(w, h)
             val canvas = Canvas(bitmap)
             canvas.drawColor(Color.WHITE)
             val matrix = Matrix()
             matrix.setScale(scale, scale)
             matrix.postTranslate(-x * scale, -y * scale)
             page.render(bitmap, null, matrix, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-            // PDFium leaves untouched pixels transparent; JPEG has no alpha, so
-            // flatten onto white or the whole tile turns black.
-            val flat = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-            val flatCanvas = Canvas(flat)
-            flatCanvas.drawColor(Color.WHITE)
-            flatCanvas.drawBitmap(bitmap, 0f, 0f, null)
-            val out = ByteArrayOutputStream(w * h / 4)
-            flat.compress(Bitmap.CompressFormat.JPEG, 88, out)
-            bitmap.recycle()
-            flat.recycle()
-            Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
-        } catch (err: Exception) {
+            jpegOut.reset()
+            bitmap.compress(Bitmap.CompressFormat.JPEG, 80, jpegOut)
+            Base64.encodeToString(jpegOut.toByteArray(), Base64.NO_WRAP)
+        } catch (err: Throwable) {
+            if (err is OutOfMemoryError) {
+                try { scratch?.recycle() } catch (_: Throwable) {}
+                scratch = null
+            }
             ""
         }
     }
@@ -198,8 +224,8 @@ class PdfBridge(context: Context) {
             val page = renderer.openPage(index)
             openPages[index] = page
             while (openPages.size > 4) {
-                val oldest = openPages.keys.first()
-                openPages.remove(oldest)?.close()
+                val victim = openPages.keys.firstOrNull { it != index } ?: break
+                openPages.remove(victim)?.close()
             }
             page
         } catch (err: Exception) {
@@ -212,6 +238,8 @@ class PdfBridge(context: Context) {
             try { page.close() } catch (_: Exception) {}
         }
         openPages.clear()
+        try { scratch?.recycle() } catch (_: Throwable) {}
+        scratch = null
         try { renderer?.close() } catch (_: Exception) {}
         renderer = null
         try { descriptor?.close() } catch (_: Exception) {}
