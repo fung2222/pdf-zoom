@@ -1,9 +1,10 @@
-const V = 'pdf-zoom-preview-43';
+const V = 'pdf-zoom-preview-55';
 const SHELL = [
   './',
   'index.html',
   'css/app.css',
   'js/app.js',
+  'js/render-engine.js',
   'js/pdfium-engine.js',
   'vendor/pdfium/pdfium.js',
   'manifest.webmanifest',

@@ -13,76 +13,118 @@
 <body>
 <main id="home">
   <div class="home-head">
-    <div>
-      <h1>快圖 PDF 閱讀器</h1>
-      <p>精簡 · 快速 · 小巧</p>
+    <div class="home-brand">
+      <img src="icons/icon-192.png" alt="" width="46" height="46">
+      <div>
+        <h1 data-i18n="app.title">快圖PDF</h1>
+        <p data-i18n="app.tagline">精簡 · 快速 · 小巧</p>
+      </div>
     </div>
-    <button id="themeToggle" class="theme-toggle" type="button" aria-label="切換明亮或黑暗模式">
-      <span class="theme-icon" aria-hidden="true">
-        <svg class="icon-moon" viewBox="0 0 24 24" width="17" height="17"><path fill="currentColor" d="M20.3 14.6A8.4 8.4 0 0 1 9.4 3.7a.7.7 0 0 0-.9-.9 9.8 9.8 0 1 0 12.7 12.7.7.7 0 0 0-.9-.9z"/></svg>
-        <svg class="icon-sun" viewBox="0 0 24 24" width="17" height="17"><circle cx="12" cy="12" r="4.4" fill="currentColor"/><g stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 2.4v2.6M12 19v2.6M2.4 12H5M19 12h2.6M5.2 5.2l1.8 1.8M17 17l1.8 1.8M18.8 5.2L17 7M7 17l-1.8 1.8"/></g></svg>
-      </span>
-      <span id="themeLabel">明亮</span>
-    </button>
+    <div class="home-actions">
+      <button id="menuBtn" class="menu-toggle" type="button" data-i18n-aria="menu.aria" aria-label="更多選項" aria-expanded="false" aria-controls="homeMenu">
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="12" cy="5.5" r="1.9" fill="currentColor"/><circle cx="12" cy="12" r="1.9" fill="currentColor"/><circle cx="12" cy="18.5" r="1.9" fill="currentColor"/></svg>
+      </button>
+      <div id="homeMenu" class="home-menu" hidden>
+        <button id="menuTheme" type="button" aria-label="" data-i18n-aria="theme.aria">
+          <span class="theme-icon" aria-hidden="true">
+            <svg class="icon-moon" viewBox="0 0 24 24" width="17" height="17"><path fill="currentColor" d="M20.3 14.6A8.4 8.4 0 0 1 9.4 3.7a.7.7 0 0 0-.9-.9 9.8 9.8 0 1 0 12.7 12.7.7.7 0 0 0-.9-.9z"/></svg>
+            <svg class="icon-sun" viewBox="0 0 24 24" width="17" height="17"><circle cx="12" cy="12" r="4.4" fill="currentColor"/><g stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 2.4v2.6M12 19v2.6M2.4 12H5M19 12h2.6M5.2 5.2l1.8 1.8M17 17l1.8 1.8M18.8 5.2L17 7M7 17l-1.8 1.8"/></g></svg>
+          </span>
+          <span id="menuThemeLabel">明亮</span>
+        </button>
+        <button id="menuLang" type="button" aria-label="" data-i18n-aria="lang.aria">
+          <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><text x="12" y="16.5" text-anchor="middle" font-size="12" font-weight="700" fill="currentColor" style="font-family:inherit">文</text></svg>
+          <span id="menuLangLabel">English</span>
+        </button>
+        <div class="menu-divider" aria-hidden="true"></div>
+        <div class="menu-version" id="menuVersion" hidden></div>
+      </div>
+    </div>
   </div>
-  <button id="homeOpen" class="home-open"><span>＋</span><span><strong>開啟 PDF</strong><small>從手機選擇檔案</small></span></button>
+  <button id="homeOpen" class="home-open"><span class="home-open-icon" aria-hidden="true">＋</span><span class="home-open-text"><strong data-i18n="home.openPdf">開啟 PDF</strong><small data-i18n="home.openPdfHint">從手機選擇檔案</small></span></button>
+  <section class="install-card" aria-labelledby="installTitle">
+    <div class="install-id">
+      <img src="icons/icon-192.png" alt="" width="48" height="48">
+      <div>
+        <strong id="installTitle">快圖PDF</strong>
+        <small data-i18n="install.badge">加到主畫面 · 離線可用</small>
+      </div>
+    </div>
+    <div class="install-actions">
+      <button id="installBtn" class="install-primary" type="button">安裝 App</button>
+      <a id="apkDownload" class="install-secondary" href="release/快圖PDF-v1.6.5.apk" download data-i18n="install.apk">下載 APK v1.6.5</a>
+    </div>
+    <button id="bookmarkHelpBtn" class="install-help-toggle" type="button" aria-expanded="false" aria-controls="installHelp" data-i18n="install.help">書籤／主畫面教學</button>
+    <div id="installHelp" class="install-help" hidden></div>
+  </section>
   <div class="home-tabs">
-    <button id="homeRecent" class="home-tab active">最近開啟</button>
-    <button id="homeFavorites" class="home-tab">收藏</button>
+    <button id="homeRecent" class="home-tab active" data-i18n="tab.recent">最近開啟</button>
+    <button id="homeFavorites" class="home-tab" data-i18n="tab.favorites">收藏</button>
   </div>
   <h2 id="homeTitle">最近開啟</h2>
   <section id="homeList" class="file-grid" aria-live="polite"></section>
-  <p id="buildInfo" class="build-info">—</p>
 </main>
 
 <div id="stage" hidden>
   <canvas id="view"></canvas>
   <canvas id="findOverlay"></canvas>
-  <div id="drop" class="hint" hidden>放開即開</div>
+  <div id="drop" class="hint" hidden data-i18n="stage.drop">放開即開</div>
   <div id="empty" hidden>
     <div class="circle">PDF</div>
-    <p>開啟你想放大睇嘅 PDF</p>
-    <button id="pick" class="primary">揀檔案</button>
+    <p data-i18n="stage.empty">開啟你想放大睇嘅 PDF</p>
+    <button id="pick" class="primary" data-i18n="stage.pick">揀檔案</button>
   </div>
   <div id="spinner" hidden></div>
   <div id="badge" hidden></div>
 </div>
 
 <header id="top" hidden>
-  <button id="backHome" class="ghost" title="返回首頁">‹ 首頁</button>
-  <button id="openBtn" class="ghost icon" title="尋找／開啟" aria-label="尋找">
-    <svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true">
-      <circle cx="10.5" cy="10.5" r="6.2" fill="none" stroke="currentColor" stroke-width="1.9"/>
-      <path d="M15.2 15.2L20 20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>
-    </svg>
-  </button>
+  <div class="top-side top-left">
+    <button id="backHome" class="ghost text-btn" title="返回首頁" data-i18n="reader.back" data-i18n-title="reader.back">‹ 首頁</button>
+    <button id="openBtn" class="ghost icon-only" title="尋找圖內文字" aria-label="尋找圖內文字" data-i18n-title="reader.find" data-i18n-aria="reader.find">
+      <svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true">
+        <circle cx="10.5" cy="10.5" r="6.2" fill="none" stroke="currentColor" stroke-width="1.9"/>
+        <path d="M15.2 15.2L20 20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>
+      </svg>
+    </button>
+  </div>
   <span id="pgLabel" class="pg" hidden>1 / 1</span>
-  <button id="favoriteBtn" class="ghost" title="收藏" hidden>☆</button>
-  <button id="fitBtn" class="ghost" title="符合闊度" hidden>符合</button>
+  <div class="top-side top-right">
+    <button id="favoriteBtn" class="ghost icon-only" title="收藏" aria-label="收藏" data-i18n-title="reader.fav" data-i18n-aria="reader.fav" hidden>☆</button>
+    <button id="fitBtn" class="ghost text-btn" title="符合闊度" data-i18n-title="reader.fit" data-i18n="reader.fitShort" hidden>符合</button>
+  </div>
 </header>
 
 <nav id="bottom" hidden>
-  <button id="prev" class="nav" title="上一頁">‹</button>
   <div id="zoomWrap">
-    <button id="zoomOut" class="nav">−</button>
+    <button id="zoomOut" class="nav icon-only" aria-label="縮小" data-i18n-aria="reader.zoomOut">
+      <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M5 12h14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
+    </button>
     <span id="zoomLabel">100%</span>
-    <button id="zoomIn" class="nav">+</button>
+    <button id="zoomIn" class="nav icon-only" aria-label="放大" data-i18n-aria="reader.zoomIn">
+      <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
+    </button>
   </div>
-  <button id="next" class="nav" title="下一頁">›</button>
 </nav>
 
 <!-- find in document -->
 <div id="findBar" class="find-bar" hidden>
-  <input id="findInput" type="search" inputmode="search" placeholder="尋找圖內文字…" autocomplete="off">
-  <button id="findPrev" class="find-nav" type="button" title="上一個">‹</button>
-  <button id="findNext" class="find-nav" type="button" title="下一個">›</button>
-  <button id="findClose" class="find-nav" type="button" title="關閉">✕</button>
+  <input id="findInput" type="search" inputmode="search" placeholder="尋找圖內文字…" autocomplete="off" data-i18n-ph="reader.find.ph">
+  <button id="findPrev" class="find-nav icon-only" type="button" title="上一個結果" aria-label="上一個結果" data-i18n-title="find.prev" data-i18n-aria="find.prev">
+    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M14.5 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/></svg>
+  </button>
+  <button id="findNext" class="find-nav icon-only" type="button" title="下一個結果" aria-label="下一個結果" data-i18n-title="find.next" data-i18n-aria="find.next">
+    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M9.5 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/></svg>
+  </button>
+  <button id="findClose" class="find-nav icon-only" type="button" title="關閉尋找" aria-label="關閉尋找" data-i18n-title="find.close" data-i18n-aria="find.close">
+    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"/></svg>
+  </button>
 </div>
 <div id="findCount" class="find-count" hidden></div>
 
 <div id="loadingIndicator" class="loading-indicator" role="status" aria-live="polite" hidden>
   <span class="loading-ring" aria-hidden="true"></span>
-  <span id="loadingText">載入中…</span>
+  <span id="loadingText" data-i18n="load.default">載入中…</span>
 </div>
 <input id="file" type="file" accept="application/pdf,.pdf" hidden>
 <script type="module" src="js/app.js"></script>

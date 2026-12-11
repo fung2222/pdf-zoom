@@ -1,289 +1,292 @@
-# PDF 放大閱讀器 — 交接文件（2026-11-29 更新）
+# 快圖 PDF 閱讀器 — HANDOVER（2026-12-11，本地工作樹 v55）
 
-接手須知：先睇「1. 一分鐘摘要」，再睇「4. 現時架構」同「7. 下一步」。第 10 節有指令，可以照抄。
-
----
-
-## 1. 一分鐘摘要
-
-| 項目 | 狀態 |
-|---|---|
-| Repo | https://github.com/fung2222/pdf-zoom |
-| 正式版 | https://fung2222.github.io/pdf-zoom/ — main `2851650`，service worker `pdf-zoom-v27` |
-| 測試版 | https://fung2222.github.io/pdf-zoom/preview/ — `preview-19/20`：**PDFium 引擎**，等真機確認 |
-| 已完成並上正式版 | ① 縮放後高清唔會再變模糊 ② 按鈕／雙擊縮放即時開始畫 ③ 放大上限 6000% ④ 內建量測 ⑤ 平移快取 ⑥ 漸進清晰 ⑦ 半解像度墊底 ⑧ 整頁預覽提升 ⑨ 固定 1024px 分塊＋方向預取（v27） |
-| 只在測試版 | PDFium 引擎（區域裁切光柵化）＋ P1 穩定全套，見 3.6 |
-| 只在測試版 | （暫時無，preview 同正式版同步） |
-| 下一個最高價值工作 | 真機確認 PDFium 版 → 合併 v28；之後係 iOS Safari 實測同大檔記憶體 |
-| 最高風險但最大回報 | 把繪製搬去 Worker + OffscreenCanvas，見 7-A2 |
-
-想即刻做嘢：由 `main` 開分支做 7-B（P1 穩定），照第 8 節驗收，先出 preview，再合併。分塊已經喺 main。
+> 目的：令另一個 AI／工程師可以即時接手，毋需翻舊對話。  
+> Repo：`https://github.com/fung2222/pdf-zoom`  
+> 正式網站：`https://fung2222.github.io/pdf-zoom/`  
+> 測試網站：`https://fung2222.github.io/pdf-zoom/preview/`
 
 ---
 
-## 2. 版本與部署（唔可以混為一談）
+## 1. 目前版本狀態（最重要）
 
-| 層次 | 證據 |
-|---|---|
-| 程式已改 | 分支 `feat/pan-tile-cache` = `23083e6`（未合併） |
-| 已推送 | `origin/feat/pan-tile-cache`、`origin/main` 同步 |
-| 已部署 | Actions run 由 push 觸發，`conclusion=success` 才算；查 `https://api.github.com/repos/fung2222/pdf-zoom/actions/runs`，比對 `head_sha` |
-| Pages 內容正確 | 直接 curl 線上 `js/app.js`，grep 關鍵字（例如 `MAX_ZOOM_RATIO`、`cacheMip`），唔好靠記憶 |
-
-部署流程：GitHub Pages 由 push 到 main 自動建置（workflow「pages build and deployment」）。**preview/ 子目錄係用嚟試新版，唔影響根目錄正式版。**
-
-SW 規則：每次改任何被快取檔案（index/css/js）都要 bump `sw.js` 的 `V`，否則手機會繼續用舊快取。
-- 正式版：`pdf-zoom-v26` → 下次改動 bump 去 v27
-- 測試版：`pdf-zoom-preview-5` → 下次 bump preview-6
-
----
-
-## 3. 已完成改動（重點，唔需要重做）
-
-**3.1 縮放後高清快速顯示（已上正式版）**
-- 之前：背景「補繪」用低過螢幕密度嘅解像度畫，並且會**取代**已經清晰嘅畫面 → 實測清晰度只有 0.63（等於實際顯示少 37% 細節），而且用戶等完一輪反而覺得更模糊。
-- 現在：補繪的範圍由 8MP 像素預算反推（`MAX_BUFFER_RATIO`），保證 `renderScale ≥ 縮放 × DPR`；再加「新畫面唔可以比舊畫面更糊」的保護；`detailState.pxPerPt` 記錄實際清晰度。
-- 按鈕／雙擊／鍵盤由 120ms debounce 改成即時（`render({immediate:true})`）。
-- 內建量測 `window.__pz.perf()`：`sharpness`、`sharpLatencyMs`、`detailMpx`、`cancels`、`longTaskMaxMs`、`cacheHits`、`placeholders`、`tileCacheCount`。
-
-**3.2 放大上限 6000%**
-- `MAX_ZOOM_RATIO = 60`。實測到頂仍然 `sharpness = 1`。
-
-**3.3 測試版新增（未合併，分支 feat/pan-tile-cache）**
-- 平移快取（`tileCache`）：完成的清晰畫面唔會即刻丟棄，返回同一位置可以**零次 render** 直接顯示（實測 `cacheHits=1`, 延遲 0–1ms）。上限 `MAX_TILE_CACHE_PIXELS = 16MP`（≈64MB），按頁面／開檔清空，超出上限淘汰最舊。
-- 漸進清晰：手勢結束後先用 0.6 解像度畫（約 1/3 像素），再補 1.0。`qualities = [0.6, 1]`。
-- 半解析度副本（mip）：每次完成高清畫面，200ms 後造一份 0.5 解像度副本入快取。拖去新位置時用佢頂住 → 只係 2 倍模糊（之前係用整頁預覽，等於放大十幾倍）。`cacheMip()` / `scheduleMip()`。
-- 整頁預覽提升：`MAX_PREVIEW_PIXELS` 0.8M→1.5M，目標闊度 ≥1000px（A0 由約 0.2 px/pt 升到 0.42 px/pt）。
-
-**3.4 固定分塊＋預取（2026-11-29，已上正式版 v27，分支 `feat/tile-grid`，merge `2851650`）**
-- 之前：每次拖動都重畫一整個「屏幕大小」方塊（約 3.4MP），拖得越遠、越多次，畫得越慢；快取亦只認完整一個畫面，所以只有「啱啱好返到原位」才會命中。
-- 現在：清晰畫面固定切成 1024×1024 device px 一格（≈1MP ≈4MB），以頁面座標對齊網格；可見範圍需要幾格就畫幾格，由畫面中心開始。已存在的格原封不動，所以拖返已看過位置**零 render**。
-- 接縫：每格向右／下多畫 2px，再按格子的行列設定 z-index，避免半像素白線。
-- 預取：手勢停止後，沿最後移動方向用 `requestIdleCallback` 多畫一格；快取滿 16MP 時，會先淘汰「唔在可見範圍而且最舊」的一格，唔會動到用戶睇緊嘅畫面。
-- 漸進：新區域第一格會先出 0.5 解像度（4 倍像素差 → 2 倍模糊）頂住，再補高清；取代舊有 mip／整頁預覽墊底。
-- 驗收（Headless Chrome，412×915 DPR3，桌面軟件渲染）：6000% 放手後 9ms 有清晰中心、118ms 填滿整個畫面；拖去新位置 68–101ms 填滿；拖返原位 1ms、`cacheHits` 每個鏡頭 +5～6；40 次亂序平移縮放後快取 15.79MP（上限 16MP）、canvas 數目＝格數、無 JS 錯誤。
-- 對照舊版：同一測試舊版快取去到 16.71MP、拖返 `cacheHits` 只有 1。
-
-**3.5 P1 穩定（2026-11-29，測試版 preview-9，分支 `feat/p1-stability`）**
-- 低階機降級：`navigator.deviceMemory < 4` 時，格快取 16MP→8MP、單格上限 8MP→6MP、整頁預覽 1.5MP→1MP。`__pz.perf()` 多了 `lowMemory`、`budgetMpx` 兩個欄位。
-- 白屏自癒：非取消類渲染錯誤會自動用 0.7 解像度重試一次（`reducedPasses` 計數）；同一輪連續失敗兩次就保留預覽並顯示「部分區域未能清晰繪製」，唔會出現空白畫面。
-- 儲存：`QuotaExceededError` 會清走最舊 3 個非收藏檔案再試一次。
-- 大檔：查證後發現 `restoreLast()` **從來冇被呼叫**（app 一直開首頁），但每次開檔仍然會用 `saveLast()` 將整份 PDF 再存一份入 IndexedDB。已整段刪除，儲存用量即時減半（實測開 2.1MB PDF，用量 2.04MB）。
-- resize：150ms debounce、尺寸無變就跳過（Android 地址欄伸縮唔再成頁重畫）。
-- 死碼：`scheduleSnap`／`saveSnap`／`showSnapFirst`（呼叫不存在嘅 `hiDpr()`／`ensureCanvas()`）、`rendered`、`idbGet`／`idbPut`、`saveLast`／`saveLastPos`／`applySavedView`／`restoreLast` 全部移除。
-- 隱藏 `#view` canvas 唔再分配像素（之前白佔約 3.4MP／13MB，實測現在維持 300×150 且 `display:none`）。
-- 首頁底部顯示「版本 v27／v28 · 建置 xxxxxx」，建置號係 `js/app.js` 內容嘅 SHA-256 前 6 位，可以同線上下載到嘅檔案直接對得上。
-
-**3.6 引擎換成 PDFium-WASM（2026-11-30，測試版 preview-19/20，分支 `feat/pdfium2`）**
-- 原因：實測一部 Android 手機畫一張 10.2MB 地盤圖，**PDF.js 一次全頁 render 要 11.5 秒**；分塊設計會將呢 11.5 秒乘 4–6 次，所以縮放／平移要幾十秒。
-- 量到嘅事實：同一頁畫 100×100 像素要 2.0 秒，畫 1900 萬像素都只要 1.0 秒 → 成本在「重播整頁指令」，唔在像素。所以分塊喺重頁上反而更慢。
-- 做法：vendor 入 `@embedpdf/pdfium` 2.15.1 嘅 wasm（4.4MB），新檔 `js/pdfium-engine.js` 提供同 pdf.js 一樣嘅 `getViewport()` / `render()` 介面，內部用 `FPDF_RenderPageBitmapWithMatrix` 直接光柵化任意矩形。`js/app.js` 嘅手勢、分塊、快取、量測全部唔使改。
-- 實測（同一份 15 萬條線 A0 圖，桌面 1×）：開檔→清晰 **1.27s**（原 20s）、6000% 填滿 **0.26s**（原 4.9s）、平移 **0.12–0.13s**（原 2.8–3.4s）、拖返原位 1ms；掃描圖更快（開檔 0.09s、6000% 0.10s）。200 次操作後 JS heap 2.4MB（原 9MB）。
-- 取捨：wasm 首次開啟要下載 4.4MB（之後由 service worker 長期快取）；文字選取／註釋本身唔支援，所以冇損失。大於 40MB 嘅檔案唔會再存一份入 IndexedDB（避免雙倍記憶體）。
-- 未驗證：iOS Safari 實機；JPX（JPEG2000）掃描圖；超大型（>100MB）檔案。
-
----
-
-## 4. 現時架構（一頁講完）
-
-```
-開檔 → PDF.js getDocument → 第一頁 preview canvas（低解像度整頁，z-index 1）
-                                  ↓
-                     detailLayer（z-index 2）：一格一格嘅高清 canvas（1024px，preview-7）
-                                  ↓
-手勢（pointer events）→ 只改 CSS transform（gestureActive 期間唔重繪）
-                                  ↓
-手勢結束 render({immediate:true}) → renderDetail()
-        ├─ 算出可見範圍需要邊幾格（cellsFor，中心先）
-        ├─ 已有嘅格：原封不動（拖返舊位置＝零 render）
-        ├─ 新格：先 0.5 像素頂住 → 再 1.0 補高清
-        └─ 完成後 requestIdleCallback 沿移動方向預取一格（可淘汰螢幕外最舊）
-```
-
-**關鍵參數（`js/app.js` 頂部）**
-
-| 常數 | 值 | 作用 |
+| 項目 | 本地工作樹狀態 | 線上狀態 |
 |---|---|---|
-| `MAX_ZOOM_RATIO` | 60 | 放大上限（相對 fit-width） |
-| `MAX_DETAIL_PIXELS` | 8MP | 單個 canvas 像素上限（分塊後每格只有 1MP，只作保險） |
-| `MAX_DETAIL_DIMENSION` | 8192 | canvas 單邊上限（Android 限制） |
-| `MAX_PREVIEW_PIXELS` | 1.5MP | 整頁預覽上限 |
-| `TILE_PX` | 1024 | 每格邊長（device px），一格 ≈1MP ≈4MB |
-| `MAX_TILE_CACHE_PIXELS` | 16MP | 所有格加起來嘅上限（≈16 格 ≈64MB） |
+| Web build | `v55` | 未部署；推 main 及 GitHub Pages 完成後才生效 |
+| 正式 SW cache | `pdf-zoom-v55` | 未部署 |
+| Preview SW cache | `pdf-zoom-preview-54` | 未部署 |
+| Web icon | 用戶設計「PDF」字（vtracer 由用戶原圖描邊，無框，`icons/icon.svg` + 192/512 PNG） | 未部署 |
+| Android source version | `versionCode 13` / `versionName 1.6.5`（gradle 同 manual-build 一致） | 未 build 正式版 |
+| Android icon | 已換無框「PDF」字 icon；adaptive foreground 淨字母 scale 0.85 | 未部署 |
+| 最新測試 APK | `release/快圖PDF-v1.6.5.apk`（4,355,598 bytes） | v1.6.5 / versionCode 13，app 改名「快圖PDF」；**未真機測試**；debug-signed |
+| 舊 APK | `release/快圖PDF閱讀器-v1.5.apk` 至 `v1.6.2.apk` | 留作對照，唔好再分發（v1.6 已通過真機驗收） |
+| 下載入口 | 首頁及 preview 已有「下載 APK v1.6.5」 | 未部署 |
 
-**時間參數**：非手勢路徑 debounce 120ms；補繪 80ms；mip 200ms；位置儲存 350ms。
-
-**記憶體實測（412×915 CSS、DPR 3）**：一格清晰畫面 ≈ 3.2MP ≈ 13MB；高清 canvas 上限 8.2MP ≈ 33MB；快取上限 16MP ≈ 64MB；預覽 1.5MP ≈ 6MB。**總上限約 100MB**，手機 Chrome 一般 300–500MB 才 crash。
-
----
-
-## 5. 與 Xodo 的差距（診斷結論，2026-11-27）
-
-- Xodo 係原生 app，用 Apryse（前身 PDFTron）C++ 引擎，**唔可以照搬**。
-- 佢快，靠三樣：固定像素分塊 + 有上限嘅 tile cache、背景執行緒繪製、相鄰 tile 預取。
-- 我哋之前慢同「特別模糊」原因：
-  1. 每次拖動重畫一整個「屏幕大小」嘅 tile（3.4MP），而佢只補新露出嘅小格。
-  2. 未畫好嘅位置用「整頁預覽」（A0 只有 0.42 px/pt）頂住 → 放大十幾倍，所以一片糊。佢用「上一級」畫面，只放大 2 倍。
-- 半解析度副本已解決第 2 點。第 1 點要靠 7-A1。
+**不可混淆：** 網頁 v52、v1.6.2 測試 APK（debug-signed）、將來 Play 正式 AAB 係三件事。正式上架要用 Play App Signing 重新簽。
 
 ---
 
-## 6. 唔可以破壞嘅東西（產品原則）
+## 2. 產品定位
 
-1. 簡單、高速、輕巧；唔好為加功能而要重寫或加厚 UI
-2. 保留：開 PDF、最近開啟、收藏、WhatsApp 分享匯入、雙指縮放、單指平移
-3. 唔加：PDF 編輯、註釋、雲端管理
-4. 放大上限保持 6000%（唔好擅自改返 4500/5000）
-5. 平移跟手優先於畫面清晰；任何改動唔可以令拖動變得卡
-6. 唔可以為咗清晰而加大像素上限令 Android 易爆記憶體
-7. 重要改動先出 preview，真機確認才合併
+- 用戶 Roy 主要用嚟睇地盤大型 PDF／工程圖則。
+- 核心要求：快、穩、細、容易搵座標／圖內文字。
+- UI 必須保持極簡；唔加 PDF 編輯、註釋、雲端同步。
+- 平移跟手優先於高清重繪；高清要漸進補上，唔可以白屏／黑屏。
+- 放大上限 6000%（`MAX_ZOOM_RATIO = 60`）係既定功能，唔好擅自降低。
 
 ---
 
-## 7. 下一步建議（按價值／風險排）
+## 3. 目前架構
 
-### A. 加速
+### 3.1 Web／PWA
 
-**A1（最高價值，風險中）固定分塊 + 預取**
-- 目標：拖動時唔再重畫「一整個屏幕」，只補新露出嘅一兩格。
-- 做法：tile 固定 1024×1024 像素（約 1MP／4MB）；以頁面座標對齊網格，索引 `(bucket, i, j)`；可見範圍需要幾格就畫幾格，逐格插入 `detailLayer`；LRU 上限 16MP（現有機制可重用）。
-- 預取：手勢停止後，沿主要移動方向多畫一格；用 `requestIdleCallback`。
-- 好處：每次拖動像素量由 3.4MP 降到 1–2MP（約快 2–3 倍），返回已看過的格必定命中，拼圖式顯示無「整塊白」。
-- 風險：接縫（每格要 1px overlap 或四捨五入對齊）、格子數量多咗（記憶體碎片）、`detailAreaCovers()` 邏輯要改為按格判斷。
-- 實作提示：把 `renderDetail()` 拆成 `collectMissingTiles(visible, bucket)` + `paintTile(tile)`；`detailState` 改為 `Map`。漸進清晰可以保留在「第一格」上。
+```text
+index.html
+ ├─ css/app.css                 全部 UI 樣式
+ ├─ js/app.js                   手勢、tile cache、首頁、尋找、安裝提示
+ ├─ js/render-engine.js         自動揀 PWA wasm 或 Android native bridge
+ ├─ js/pdfium-engine.js         PDFium WASM wrapper
+ ├─ manifest.webmanifest        PWA、share_target、shortcuts
+ └─ sw.js                       離線快取、share POST、cache version
+```
 
-**A2（最大回報，風險高）把繪製搬去 Worker + OffscreenCanvas**
-- 現時 PDF.js 的 canvas 繪製在主執行緒，畫一幅大圖時手指事件會等（長任務實測可達 176ms）。
-- 做法：worker 內另開一個 PDF.js 實例（同一份 ArrayBuffer 用 transferable 傳過去），用 `OffscreenCanvas` 渲染，`transferToImageBitmap()` 回主執行緒貼上。
-- 代價：多一份解析器記憶體、要處理取消／失效、字型與 cmap 路徑要同步；舊 Android WebView 支援度要測（Chrome 版本 ≥ 80 大致可以）。
-- 建議：先做 A1，睇真機長任務數字，再決定值唔值得做 A2。
+- PWA 路徑：`window.NativePdf` 不存在 → lazy load `js/pdfium-engine.js` + `vendor/pdfium/pdfium.wasm`（4.6MB）。
+- Android WebView 路徑：`window.NativePdf` 存在 → `PdfBridge.kt` 用 Android `PdfRenderer` 畫 tile。
+- 兩條路共用同一套 `js/app.js` 手勢／tile UI，所以 native 模式要隱藏只屬網頁嘅安裝卡（現已處理）。
+- `preview/` 係完整測試版；SW 入面 wasm 路徑用 `../../vendor/pdfium/...` 指返上層 vendor。
 
-**A3（低風險）手勢中先出一張**
-- 手指按實超過 250ms 未移動 → 先在背景畫一次 0.4 解像度（成本約 0.5MP），放手時已經有嘢墊底。
-- 注意：唔可以令拖動掉幀，只在「手指停住」時觸發。
+### 3.2 渲染／快取
 
-**A4（低風險）重用唔同倍率畫面**
-- 已經有 mip（上一級）。可擴展成：縮小時直接用大一級嘅 tile 縮細顯示，唔重畫；只有放大才需要新 render。
-- 好處：來回縮放（最常見動作）大部分變成「零 render」。
+- 清晰畫面固定切成 **1024 device px** 一格。
+- tile LRU 上限 **16MP**；低階機自動降到 **8MP**。
+- 新位置先出低清，再補高清。
+- 返回已看過位置應命中 cache，理想係接近 0 render。
+- 原生 Android 每 tile 由 `PdfBridge.renderTile()` 回傳 base64 JPEG；web wasm 則直接畫 canvas。
 
-### B. 穩定
+### 3.3 Android shell
 
-**B1 記憶體守門**
-- 用 `navigator.deviceMemory`（<4GB）自動把 `MAX_TILE_CACHE_PIXELS` 調到 8MP、`MAX_DETAIL_PIXELS` 調到 6MP。
-- 提供全域「實際 canvas 總像素」計數，超過上限即淘汰；唔好只靠單一上限。
-- 出現 `canvas.getContext('2d')` 回 null 或 canvas 尺寸設唔到 → 立即降級（切細 tile／降 DPR）並 log。
+```text
+MainActivity.kt
+ ├─ WebView + WebViewAssetLoader 讀 assets/web
+ ├─ WebChromeClient.onShowFileChooser 開系統檔案選擇器
+ ├─ WebViewAssetLoader /incoming/ 直接 stream 分享入嚟嘅 PDF
+ └─ UMP consent → AdMob banner
 
-**B2 渲染失敗要能自癒**
-- 現時 `renderDetail()` catch 咗 `RenderingCancelledException` 只係 warn。建議：非取消類錯誤用 0.7 解像度重試一次；連續兩次失敗就顯示「此頁過於複雜」提示並保留預覽（唔好白屏）。
-- worker 崩潰（`pdf.worker` error）→ 重建 `pdfjsLib.GlobalWorkerOptions` 實例並還原頁／位置。
+PdfBridge.kt
+ ├─ beginDocument / appendChunk / endDocument
+ ├─ PdfRenderer openPage / LRU 4 pages
+ └─ renderTile(index, x, y, scale, w, h) → base64 JPEG
+```
 
-**B3 大檔與儲存**
-- `restoreLast()` 會把整個 PDF blob 讀成 `Uint8Array`，200MB 檔案等於多一份記憶體。建議超過 60MB 就唔自動還原，改為首頁提示「上次開啟的檔案較大」再讓用戶點。
-- IndexedDB `files` store 要處理 `QuotaExceededError`（清最舊）同 Safari 私密模式失敗（現時 catch 咗但冇提示）。
-
-**B4 黑屏／白屏監察**
-- 高清畫面插入後，抽 1×1 像素檢查是否全白／全透明（成本極低），異常則重畫一次並記錄；可以同時收集真機數據。
-
-**B5 resize 去抖動**
-- 現時 `resize()` 無 debounce，Android 地址欄伸縮會觸發整頁重畫。建議 150ms debounce + 尺寸無變就跳過。
-
-### C. 可靠（工程／流程）
-
-**C1 CI 檢查**
-- push 前自動：`node --check js/app.js`、SW/資源檔案存在性、`grep` 版本字串一致。
-- 加一個 Playwright 冒煙測試：開本機 server → 載入測試 PDF → 用 `__pz.zoomTo` 掃 100%/800%/2500%/6000% → 斷言 `sharpness ≥ 0.9`、`cacheHits > 0`（來回平移）、頁面切換正常。現時係人手用 CDP 做，值得腳本化。
-
-**C2 版本可見**
-- 喺首頁底部或 console 顯示 `SW 版本 + 建置 SHA`，方便用戶講「我用緊邊個版本」。
-
-**C3 SW 更新提示**
-- 已經 network-first + `skipWaiting`，但用戶可能仲用舊 cache。可在 `controllerchange` 時顯示一次性「已更新，重新載入」。
-
-**C4 真機量測流程**
-- USB 開 `chrome://inspect` → 連手機 → Console 打 `__pz.perf()`；或加隱藏手勢（例如長按版本號）彈出診斷面板。
-- 量測三樣：`sharpLatencyMs`（放手 → 有畫面）、`sharpness`（要 ≥0.95）、`longTaskMaxMs`（拖動期間 <100ms）。
+- 網頁檔案選擇器揀嘅 PDF，現時仍會經 JS→base64→bridge 寫入 temp file。10MB 檔會有明顯成本，係下一個 Android 優化重點。
+- WhatsApp／「開啟方式」分享入嚟嘅 PDF 已經改為 native 暫存後由 `/incoming/` stream，唔使成份行 base64。
+- Android `PdfRenderer` 只負責畫圖；文字搜尋會另外 lazy load 同一個 wasm PDFium 讀 text layer，關閉 find bar 後釋放。
 
 ---
 
-## 8. 驗收標準（中階 Android Chrome）
+## 4. v44–v49 做咗乜
 
-| 項目 | 門檻 |
-|---|---|
-| 800%／2500%／6000% 放手 → 首張清晰 | ≤ 300ms（目標 150ms） |
-| 最終清晰度 `sharpness` | ≥ 0.95（三個倍率） |
-| 拖去新位置：出現畫面 | ≤ 120ms，而且唔係一片糊（接受 2 倍模糊） |
-| 拖返已看過位置 | 0 次 render（`cacheHits` 增加、`sharpLatencyMs` ≈ 0） |
-| 拖動流暢度 | 唔出現白／黑屏；`longTaskMaxMs` < 100ms |
-| 30 分鐘連續縮放平移 | 無 crash、`tileCacheMpx` 穩定、JS heap 唔持續上升 |
-| 現有功能 | 開檔、最近、收藏、WhatsApp 匯入、翻頁、雙擊、鍵盤全部正常 |
+### v44（web 優化修正）
 
-測試檔（本機已生成，可重用）：`C:/Users/fung2/AppData/Local/hermes/cache/scratch/pz-test/`
-- `eng-vector.pdf`：A0 2384×1684pt，約 6 萬條線＋400 圓＋900 段文字（近似 CAD 出圖）
-- `eng-raster.pdf`：同圖壓成 4000×2826 JPEG（近似掃描圖）
-- `eng-multi.pdf`：5 頁版，用嚟測翻頁
+1. 修 Service Worker：SHELL 補漏 `js/render-engine.js`。
+2. 修 preview vendor path：preview 冇自己 vendor，要指返上層。
+3. 大檔開啟：只限 ≤40MB 先複製一份入 IndexedDB，避免大檔雙倍記憶體。
+4. 修分享／incoming 檔案名變 `undefined`：改為 `document.pdf` fallback。
+5. 尋找功能：由原本成日由第 1 頁開始，改成按目前頁向後循環。
 
-**真機請用真實工程圖／掃描圖**（尤其 JPX/JPEG2000 掃描，PDF.js 解碼會特別慢，係最容易出事嘅情況）。
+### v45（App／bookmark／APK 下載）
+
+1. 首頁新增安裝區塊：新 icon、`安裝 App`、`下載 APK v1.5`。
+2. PWA 加入 manifest shortcuts：「最近開啟」「收藏」。
+3. App 支援 `?tab=recent` / `?tab=favorites`。
+4. 「書籤／主畫面教學」按裝置顯示 Android、iOS、桌面步驟。
+5. 瀏覽器唔會俾網頁自動加書籤；所以按鈕一定會開教學，唔會係死掣。
+6. 原生 Android shell 內會自動隱藏安裝卡。
+
+### v46（icon 同 viewer UI 整理）
+
+1. 重設計 icon：黑底白線、文件＋工程線＋放大鏡準星，去除舊版大面積實心鏡片。
+2. Web icons 更新：`icons/icon.svg`、`icon-192.png`、`icon-512.png`；preview 同步。
+3. Android icons 更新：mdpi 48、hdpi 72、xhdpi 96、xxhdpi 144、xxxhdpi 192。
+4. 補上 Google 上架用資源：`ic_launcher-playstore.png`、`mipmap-anydpi-v26/ic_launcher.xml`、`drawable/ic_launcher_foreground.xml`、`values/colors.xml`。
+5. 頂部 toolbar 改成左／中／右三欄：左邊返回＋尋找，中間頁碼，右邊收藏＋符合闊度；唔再用 `space-between` 散開。
+6. 所有框內 icon button 改用統一 `icon-only` grid 置中；箭咀、加減、關閉全部用 SVG，避免字形基線不一。
+7. `openBtn` 正名做「尋找圖內文字」，唔再叫「尋找／開啟」造成混淆。
+8. Android source bump 至 `1.6.0 (8)`，準備下一次正式 build。
+
+### v47（i18n 中英切換＋icon 簡化＋toolbar 對齊）
+
+1. 首頁右上角新增 `EN／中` 語言切換掣（同 theme 掣並排，`localStorage` key `pdf-zoom-lang`）。
+2. i18n 架構：`js/app.js` 入面一個 `I18N` dictionary（`zh`／`en` 兩張表）＋`t(key, ...vars)` helper；靜態字用 `data-i18n`／`data-i18n-title`／`data-i18n-aria`／`data-i18n-ph` attribute，`applyLang()` 會掃。動態字（頁碼標籤除外）全部行 `t()`。
+3. **加新 UI 字嘅規矩**：兩邊 `I18N` 表都要加 key；HTML 靜態字加 `data-i18n-*`，JS 動態字用 `t()`；唔好再直接寫中文字串。
+4. icon 再簡化：淨係文件框＋折角＋放大鏡（圓＋柄），删走三條文字線、十字準星同中心點。Web PNG、Android 五個密度、Play 512、adaptive foreground 全部重出。
+5. Toolbar 對齊：`#top .icon-only` 統一 38×38（同 find-nav 一致），頂欄按鈕同 find bar 按鈕框線置中。
+6. `sw.js` bump `pdf-zoom-v47`；`preview/sw.js` bump `preview-47`；preview 嘅 html/css/js 同步咗同一套 i18n 改動。
+
+### v48（v1.6 APK 正式出咗＋網頁指向新 APK）
+
+1. 用純 Java 手動 pipeline（aapt2＋javac＋d8＋zipalign＋apksigner，平台 android-35 jar、build-tools 34）build 出 `release/快圖PDF閱讀器-v1.6.apk`：versionCode 8／1.6.0、minSdk 24／targetSdk 34、**無廣告、無任何權限**、debug keystore 簽署。
+2. 個 build 係 Kotlin source 嘅 faithful port（MainActivity／PdfBridge 逐行對譯），但**冇經過真機測試**；裝機驗收清單喺 GOOGLE-PLAY-HANDOFF.md 第 4 節。
+3. 網頁 APK 下載掣（root＋preview＋中英字表）改指 v1.6；`sw.js` bump `pdf-zoom-v48`、`preview-48`。
+### v49–v50（10000% 上限＋icon 縮細＋v1.6.1 APK）
+
+1. `MAX_ZOOM_RATIO` 60 → 100（fit-to-width 計，即 10000%），wheel／pinch／雙擊全部行呢個上限。
+2. icon 整體縮細約 22%：glyph 由約 300px 闊縮到約 235px，四邊留白更平均；Web PNG、Android 五密度、Play 512、adaptive foreground 重出。
+3. Android gradle bump 1.6.1 (9)；重新 build `release/快圖PDF閱讀器-v1.6.1.apk`（同 v48 pipeline，classes.dex 不變，淨係換資產）。
+4. `sw.js` bump `pdf-zoom-v49`、`preview-49`。
+5. v50：網頁 APK 下載掣（root＋preview＋中英）改指 v1.6.1；`sw.js` bump `pdf-zoom-v50`、`preview-50`。
+
+### v51–v52（用戶新 icon＋首頁佈局改版＋手勢重做＋v1.6.2 APK）
+
+1. **新 icon**：用戶提供設計（黑底白框圓角方＋白粗斜體「PDF」），用 Liberation Sans Bold Italic 字體輪廓向量重製（`fontTools` 抽 glyf path，y 軋要 flip），Web SVG＋192/512、Android 五密度、Play 512、adaptive foreground（group scale 0.64）全部重出。
+2. **首頁佈局**：左上角 `home-brand`（icon 46px＋app 名，h1 由 26px 縮到 20px，副標題喺下面）；右上角 `明亮`＋`EN` 兩掣合併做一個 `⋯` 三點掣（`#menuBtn`），撳開 `#homeMenu` dropdown（theme 掣＋lang 掣）；外圍 click 自動收 menu。
+3. **開啟 PDF 卡靠左**：元凶係通用 `button{justify-content:center}`，`.home-open` 補 `justify-content:flex-start`。
+4. **移除底部左右箭咀**：`#prev`／`#next` button 刪走（`nextPage`/`prevPage` function 保留俾 keyboard），`#bottom` 改 `justify-content:center` 淨剩 zoom wrap。
+5. **手勢重做**：單擊隱藏／顯示全部掣（記住 `tapChromeHidden` 狀態，因 `pointerdown` 會即時剷 `hide-chrome`）；雙擊每次放大 2×（以撳位為中心），連續雙擊逐級 200%→400%→…→10000%，到頂再雙擊返回符合闊度。
+6. **i18n 新 key**：`menu.aria`（兩表都要加）。
+7. **v1.6.2 APK**：manual pipeline 重建（toolchain 重下載：aapt2 8.7.3、platform-35、build-tools 36.1、Corretto 17），Java port 已備份落 `android/manual-build/src/`（以後 /tmp 清咗都唔使重寫）；versionCode 10／1.6.2，debug 證書同 v1.6.1 一致（可直上覆蓋安裝）；**未真機測試**。
+8. `sw.js` bump `pdf-zoom-v52`、`preview-52`；網頁 APK 下載掣改指 v1.6.2。
+
+### v53（icon 跟足用戶原圖＋去框＋v1.6.4 APK）
+
+### v54（修 adaptive icon 淨顯示 P）
+
+1. v53 adaptive foreground 漏咗 translate(102.5,197.5) scale(0.25) transform，path 坐標仲係 crop pixel（0–1230），結果 launcher 淨睇到「P」。改成 nested group：外層 safe-zone scale 0.85，內層 translate＋scale 0.25。
+2. 重建 v1.6.4 (12)；web bump v54；APK 掣指 v1.6.4。
+
+1. 用戶指正 v52 icon 字形同原圖唔同、要去走白色外框。改用 **vtracer** 直接由用戶上傳嘅 JPG 描邊（`Config.bw()`＋spline mode）：crop 字母區（原圖 x410–1640, y790–1260）→ 高斯 blur 2 → 二值化 → 描 3 條 path → 砌返落 512 canvas（transform translate(102.5,197.5) scale(0.25)，字母自動置中）。**字形 100% 跟原圖。**
+2. 新 icon：純黑底＋白「PDF」字置中，無框。Web SVG＋192/512、preview、Android 五密度、Play 512 重出；adaptive foreground 淨白字 group scale 0.85。
+3. `sw.js` bump `pdf-zoom-v54`、`preview-54`；APK 下載掣（root＋preview＋中英字表）改指 v1.6.4。
+4. 重建 v1.6.4 (12) APK：manual pipeline（Java 源碼喺 `android/manual-build/src/`，證書同之前一致可覆蓋安裝），**未真機測試**。
+
+### v55（改名「快圖PDF」＋版號收入 `⋯` 設定＋v1.6.5 APK）
+
+1. **改名**：app 名由「快圖 PDF 閱讀器」改做「**快圖PDF**」——`manifest.webmanifest`（name／short_name）、`android/app/src/main/res/values/strings.xml`、首頁 h1 fallback、installTitle、I18N `app.title`（中「快圖PDF」／英「PDF Zoom」）。APK 檔名都跟住改：`release/快圖PDF-v1.6.5.apk`。
+2. **版號收入設定**：刪走主頁最下面 `#buildInfo`；`showBuildInfo()` 改指 `menuVersion`（`#homeMenu` 入面 divider 下面嗰行），開 `⋯` 菜單就見到「版本 v55 · 建置 v55」。長按診斷 panel 改為淨係綁 `zoomLabel`。
+3. **最近開啟排版**：`.file-open` 加 `align-items:flex-start`（同 v51 `.home-open` 置中 bug 同根源——generic `button` 規則），日期時間靠左。
+4. **設定菜單排版**：`.home-menu .theme-icon`（固定 20px 置中）、`.home-menu button svg`（flex 固定）、`.menu-divider`、`.menu-version` 樣式，菜單選項圖標文字對齊。
+5. **重建 v1.6.5 (13) APK**：manual pipeline；**未真機測試**；證書同之前一致（SHA-256 `08249a9a…`）可覆蓋 v1.6.4。
+6. **顏色圖層問題**（已知限制）：APK 用 Android `PdfRenderer` public API，**畫唔到 annotation／OCG 顏色圖層**（Xodo 用商業引擎先畫到）；web 版 PDFium 已開 `FPDF_ANNOT`（`js/pdfium-engine.js`），annotation 會顯示。等用戶攞同一份 PDF 上 web 版試＋上傳確認係 annotation 定 OCG。
 
 ---
 
-## 9. 已知問題／技術債
+## 5. 檔案／目錄重點
 
-1. `preview/` 係整份複製（`js/app.js`、`js/pdfium-engine.js` 要將 `../vendor` 改成 `../../vendor`）。合併時由分支重新生成。
-7. `vendor/pdf.min.mjs`、`vendor/pdf.worker.min.mjs`、`cmaps/`、`standard_fonts/` 已經冇用到（PDFium 內建），但要等所有用戶更新過 SW 才可以刪，否則舊快取會 404。
-2. （已修，preview-9）死碼 `scheduleSnap`／`saveSnap`／`showSnapFirst`／`rendered` 已刪。
-3. （已修，preview-9）`#view` canvas 唔再分配像素。
-4. `lastRefineRenderMs` 語意已改（只有補繪會寫入），舊文件描述過時。
-5. 縮放桶（1/8 octave ≈ 9%）令細微回捏手指都要重畫；可以考慮容忍 5–10% 誤差。
-6. `MAX_DETAIL_DIMENSION = 8192`：超過就要切塊，否則大頁面深層縮放會被硬砍解像度。
+```text
+/
+├─ index.html                         正式版首頁／閱讀器 DOM
+├─ css/app.css                        全部樣式
+├─ js/app.js                          主程式，BUILD = 'v55'（I18N 中英字表＋10000% 上限＋單擊隱藏／雙擊逐級放大）
+├─ js/render-engine.js                PWA/Android 引擎選擇
+├─ js/pdfium-engine.js                WASM PDFium
+├─ manifest.webmanifest               PWA＋shortcuts
+├─ sw.js                              正式版 cache v55
+├─ release/                           畀 GitHub Pages 直接 serve APK
+├─ preview/                           測試版（SW preview-55）
+└─ android/                           Android WebView shell
+   ├─ app/src/main/res/               launcher/adaptive icon 資源
+   └─ manual-build/src/               純 Java port＋manual build 用 manifest/layout（APK 真源頭）
+```
 
 ---
 
-## 10. 操作指令（照抄可用）
+## 6. 開發／部署規則
+
+1. 改 `index.html`、`css/app.css`、`js/app.js` 任何一個，都要 bump：
+   - 正式版：`sw.js` 的 `const V = 'pdf-zoom-v55';`
+   - 測試版：`preview/sw.js` 的 `const V = 'pdf-zoom-preview-54';`
+2. 同步 `preview/`：最穩陣係將 root 改完先複製去 preview，再改 preview APK link 同 app name。
+3. `preview/index.html` APK link 必須係 `../release/...`；root 係 `release/...`。
+4. 每次改 UI／JS 後，至少跑：
+   - `node --check js/app.js`
+   - 本地 HTTP server + Playwright 開首頁
+   - 開一份大型 PDF 做 smoke test
+   - 檢查 console 0 error
+5. GitHub Pages 部署完成，一定要 curl 線上 `js/app.js` 同 `sw.js` 確認版本，唔好只信 build success。
+
+---
+
+## 7. 本機測試方法
 
 ```bash
-# 本機起服務（native 工具要 forward-slash 路徑）
-cd ~/work/pdf-zoom && python3 -m http.server 8099
-# 開 http://localhost:8099/index.html 或 /preview/
-
-# 睇分支／狀態
-git log --oneline -6 main
-git diff --stat main feat/pan-tile-cache
-
-# 由分支生成 preview（注意 vendor 路徑要改）
-git checkout main
-git show <branch>:js/app.js | sed 's|\.\./vendor/|../../vendor/|g' > preview/js/app.js
-# 再手動 bump preview/sw.js 的 V，然後 commit + push main
-
-# 合併去正式版（先真機確認）
-git checkout main && git merge --no-edit <branch>
-# bump sw.js V（v26 → v27）
-git commit -am "正式版：<描述>；快取版本 v27"
-git push origin main
-
-# 驗證部署
-curl -s "https://api.github.com/repos/fung2222/pdf-zoom/actions/runs?per_page=3" | grep -m1 '"conclusion"'
-curl -s https://fung2222.github.io/pdf-zoom/js/app.js | grep -m1 "MAX_ZOOM_RATIO"
-curl -s https://fung2222.github.io/pdf-zoom/sw.js | head -1
+cd pdf-zoom-main
+python3 -m http.server 4173
+# 開 http://127.0.0.1:4173/
+# preview: http://127.0.0.1:4173/preview/
 ```
 
-**推送認證**：本機 Git Credential Manager 有存 GitHub 憑證，但 `credential.helper=helper-selector` 會卡住。可用：
-`git config credential.helper manager && git config credential.credentialStore wincredman`，再以 `GCM_INTERACTIVE=never` 推送。若失效，請用 `gh auth login` 重新授權（唔好把 token 貼在對話）。
+Playwright 檢查：
 
-**量測 API（頁面 Console）**
-```js
-__pz.perf()          // 全部指標
-__pz.benchReset()    // 清零
-__pz.buttonZoom(1.5) // 模擬按鈕縮放
-__pz.gestureEnd()    // 模擬放手
-__pz.pan(dx, dy)     // 模擬平移（CSS px）
-__pz.dbg.tiles()     // 快取內容
+```bash
+playwright-cli open http://127.0.0.1:4173/
+playwright-cli console warning
+playwright-cli eval "window.__pz.perf()"
+```
+
+大型 PDF 測試檔目前喺：
+
+```text
+/mnt/agents/output/pdf-debug-work/testdocs/site-plan-heavy.pdf
+/mnt/agents/output/pdf-debug-work/testdocs/site-plan-vector.pdf
+/mnt/agents/output/pdf-debug-work/testdocs/site-plan-5pages.pdf
 ```
 
 ---
 
-## 11. 待決定
+## 8. 已知限制／下一步（按優先次序）
 
-1. `feat/pan-tile-cache`（快取＋漸進＋mip）真機試完之後：合併定再調？
-2. A1 固定分塊：係咪下一輪就做？（工作量約 1 日，風險中，回報最大）
-3. A2 Worker 繪製：值得投入嗎？要唔要先做 PoC 測 Android 支援度？
-4. 記憶體上限：現時總量 ~100MB。要唔要為低階機加自動降級（B1）？
+### P0 — 準備 Google Play 版 Android build
+
+1. 用 Android Studio 或完整 Android SDK build `android/`。
+2. 確認新 adaptive icon 喺 Android 8+ 正常；舊裝置用 PNG fallback。
+3. 產生 `1.6.0 (8)` APK／AAB 後，更新 `release/` 同首頁下載連結。
+4. v1.6 APK 係 debug-signed 測試 build；正式上架要用 Play App Signing 重新簽。
+
+### P1 — Android 開檔效能
+
+- 檔案選擇器路徑仍有 base64 chunk 傳入 native；要改成同 `/incoming/` 一樣直接 stream。
+- 目標：10MB 地盤圖首次開 0.5–1 秒，唔再等 base64。
+- 同時檢查 WebView 記憶體、PdfRenderer page LRU、關檔後釋放。
+
+### P1 — 廣告／上架設定
+
+- 而家 AdMob 全部係 Google test ID。
+- 上架前要決定：保留廣告（換正式 ID＋聲明）定移除廣告（簡化 Data safety）。
+- `android/README.md` 有 AdMob 位置；`AndroidManifest.xml` 有 APPLICATION_ID。
+- 建議 Google Play 首版先唔加廣告，政策風險最低。
+
+### P1 — release build 設定
+
+- `isMinifyEnabled = false`；上架前應開 minify／shrinkResources。
+- 加 ProGuard keep rule 保住 `@JavascriptInterface`。
+- 用正式 signing config／Play App Signing；唔好用 debug key 上架。
+
+### P2 — 真機驗收
+
+- 低／中／高階 Android 各一部。
+- 10MB+ 向量工程圖、掃描圖、多頁 PDF。
+- 檔案選擇器、WhatsApp 分享、開啟方式、直橫轉、背景切換。
+- 連續縮放／平移 30 分鐘，記錄 sharpness、sharpLatencyMs、longTaskMaxMs。
+
+---
+
+## 9. 現有除錯 API
+
+```js
+__pz.state()       // 目前 scale／page／viewport
+__pz.perf()        // tile、cache、sharpness、long task、記憶體指標
+__pz.benchReset()  // 清指標
+__pz.pan(dx, dy)   // 模擬平移
+__pz.zoomTo(x)     // 模擬縮放
+__pz.dbg.tiles()   // tile cache 內容
+```
+
+首頁底部版本行會顯示 SW 版本＋build。長按版本行或 zoom % 可以開 on-device diagnostics panel。
+
+---
+
+## 10. 交接俾下一個 AI 嘅提示
+
+- 先確認用戶講嘅「最新」係本地 v50、線上部署版、定 v1.6.1 測試 APK；三者可能唔同。
+- 未重新 build Android 前，唔好話「APK icon 已更新」。
+- Google Play 上架要睇 `GOOGLE-PLAY-HANDOFF.md`。
+- 最穩陣下一步：build Android 1.6.0 → 真機驗 icon／開檔／分享 → 先開始 Play Console。

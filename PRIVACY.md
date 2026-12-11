@@ -1,10 +1,10 @@
 # 私隱政策 / Privacy Policy
 
-最後更新：2026-11-30
+最後更新：2026-12-10
 
 ## 中文
 
-PDF 放大閱讀器（以下簡稱「本應用程式」）。
+快圖 PDF 閱讀器（以下簡稱「本應用程式」）。
 
 ### 網頁版／PWA
 
@@ -35,7 +35,7 @@ Play 版本使用 **Google AdMob** 顯示橫幅廣告，以支持開發。AdMob 
 
 ## English
 
-PDF Zoom Reader ("the App").
+Fast PDF Reader / 快圖 PDF 閱讀器 ("the App").
 
 ### Web / PWA
 

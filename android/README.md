@@ -1,76 +1,94 @@
-# Android 外殼（Google Play 版）
+# Android 外殼（Google Play 方向）
 
-同一個網頁 UI，但 PDF 光柵化改用 **Android 內建 `PdfRenderer`**（Google PDF 檢視器用嘅同一個原生 PDFium），唔再用 4.6MB WebAssembly。另加 **AdMob 橫幅廣告**。
+同一個 Web UI，但 PDF 光柵化改用 Android 內建 **`PdfRenderer`**（原生 PDFium）。WebView 只負責手勢、tile cache、首頁、尋找同埋 UI；每一格由 native 回傳 JPEG 後照舊貼上 canvas。
 
-## 為何要外殼
-
-| | PWA（wasm） | 外殼（原生） |
-|---|---|---|
-| 首次開 10MB 重圖 | 約 5 秒 | 目標 0.5–1 秒（待真機驗證） |
-| wasm 記憶體 | 曾見 419MB | 原生，低一個數量級 |
-| 縮放／平移 | 快 | 快（原本已達標） |
+> 目前 source 版本：`1.6.0 (8)`  
+> 已更新：v46 新線條 launcher icon、adaptive icon、Play 512 icon。  
+> 注意：必須重新 build，先會有新 icon APK／AAB。
 
 ## 架構
 
+```text
+MainActivity.kt
+ ├─ WebView 讀 assets/web（build 時由 repo root 複製）
+ ├─ WebChromeClient 開系統檔案選擇器
+ ├─ WebViewAssetLoader：
+ │   /assets/    → APK assets
+ │   /incoming/  → 分享入嚟嘅暫存 PDF（direct stream）
+ └─ UMP consent → AdMob banner
+
+PdfBridge.kt
+ ├─ beginDocument / appendChunk / endDocument
+ ├─ PdfRenderer openPage，LRU 4 pages
+ └─ renderTile(...) → base64 JPEG
 ```
-WebView（assets/web，即 repo 根目錄嘅網頁）
-   ↓ window.NativePdf（@JavascriptInterface）
-PdfBridge.kt → PdfRenderer（原生 PDFium）
-   ↑ 每格回傳 base64 JPEG，canvas 分塊邏輯完全不變
-```
 
-- `js/render-engine.js`：有 `window.NativePdf` 就用原生，否則 lazy import `pdfium-engine.js`（wasm）。網頁版行為不變。
-- 原生模式下唔註冊 service worker（資產已在 APK 內）。
-- 原生同時最多開 4 頁，關文件即釋放 page／bitmap／暫存檔。
+## 點解要外殼
 
-## 第一次建置（新手用 Android Studio）
+| | PWA WASM | Android native |
+|---|---|---|
+| 首次下載引擎 | 4.6MB wasm | 0MB，系統已有 PdfRenderer |
+| PDF 光柵化 | WebAssembly | 原生 |
+| 記憶體 | 較高 | 較低 |
+| Google Play | 唔可以直接上架 | 可以 |
 
-1. 安裝 **Android Studio**（`developer.android.com/studio`），安裝時一併裝 SDK/JDK。
-2. `File → Open` → 揀 `pdf-zoom/android` 資料夾。
-3. 等右下角 Gradle sync 完成（第一次 5–15 分鐘）。
-4. 手機開「USB 偵錯」→ 插線 → 允許。
-5. 頂部揀你部手機 → 按綠色 **▶ Run**。
+## 已知限制
 
-命令列版本：
+1. **檔案選擇器路徑**仍然係整份 PDF 經 JS base64 chunk 傳入 bridge；大型圖會慢。分享／open-with 路徑已改用 `/incoming/` direct stream，之後應統一做法。
+2. **廣告未決定**：現時全部係 Google test ID。上架前要決定移除廣告，定換正式 AdMob ID。
+3. **release build 未設定 minify**：上架前開 `isMinifyEnabled`／`shrinkResources` 並加 ProGuard keep rule。
+4. 目前 source 已 bump 1.6.0，但仍要用 Android SDK 正式 build 同簽署。
 
-```powershell
+## 建置
+
+### Android Studio（最穩陣）
+
+1. 安裝 Android Studio＋Android SDK。
+2. `File → Open` → 揀 `pdf-zoom/android`。
+3. 等 Gradle sync 完成。
+4. 揀裝置 → Run。
+5. 產生 release 時用 `Build → Generate Signed Bundle / APK`。
+
+### 命令列（如有 SDK）
+
+```bash
 cd android
-gradle wrapper --gradle-version 8.7
-.\gradlew assembleDebug
-adb install -r app\build\outputs\apk\debug\app-debug.apk
+bash gradlew assembleDebug
+bash gradlew assembleRelease
 ```
 
-Web 資產會在 `preBuild` 自動由 repo 根目錄複製到 `app/src/main/assets/web/`（已 gitignore）。
+Web assets 會由 repo root 自動複製到 `app/src/main/assets/web/`（`syncWebAssets`）。
 
-## AdMob 設定（上架前必做）
+## Icon 資源
 
-1. 開 <https://apps.admob.com> → Apps → 新增 app（未上架可先揀「未在商店列出」）。
-2. 建立兩個廣告單元：**Banner** 同 **Interstitial**。
-3. 換走三個測試 ID：
-   - `app/src/main/res/values/strings.xml` → `banner_ad_unit_id`、`interstitial_ad_unit_id`
-   - `app/src/main/AndroidManifest.xml` → `com.google.android.gms.ads.APPLICATION_ID`
-4. 測試期間**保留測試 ID**，唔好玩自己嘅真廣告（會被停權）。
+- Legacy PNG：`res/mipmap-mdpi|hdpi|xhdpi|xxhdpi|xxxhdpi/ic_launcher.png`
+- Adaptive icon：`res/mipmap-anydpi-v26/ic_launcher.xml`
+- Foreground vector：`res/drawable/ic_launcher_foreground.xml`
+- Background colour：`res/values/colors.xml`
+- Play 512 icon：`app/src/main/ic_launcher-playstore.png`
 
-### 廣告擺位原則
+## 廣告設定
 
-- Banner 喺 WebView **下面**，唔會蓋住圖則（已實作）。
-- Interstitial 只喺「關閉文件返回首頁」時顯示，每次開檔最多一次（**未實作**）。
-- 縮放／平移期間絕不彈廣告（避免誤點）。
+而家係測試 ID：
 
-### 同意（EEA／英國）
+- `AndroidManifest.xml`：`com.google.android.gms.ads.APPLICATION_ID`
+- `res/values/strings.xml`：`banner_ad_unit_id`、`interstitial_ad_unit_id`
 
-已接 Google UMP：開 app 先問同意，唔同意就唔載入廣告。`MainActivity.requestConsentThenStartAds()`。
+### 建議
 
-## 上架前仍要做
+- 首版上架先移除 AdMob：最容易過 Data safety，用戶體驗都更乾淨。
+- 如要保留：開正式 AdMob app／units，換 ID，完成 ads declaration＋Data safety。
 
-- [ ] 用真機測 10MB 地盤圖：首次開、縮放、平移、翻頁
-- [ ] 大檔（>100MB）記憶體
-- [ ] 「開啟方式／分享」intent 接收 PDF（manifest 已宣告，Activity 未實作）
-- [ ] Interstitial 廣告（關檔時）
-- [ ] 正式 App icon（現時係向量佔位）
-- [ ] Play Console：簽署、資料安全表格（勾「廣告」「裝置 ID」）、隱私政策 URL
-- [ ] 隱私政策：Play 版用 <https://fung2222.github.io/pdf-zoom/PRIVACY.md>
+## 上架前 checklist
 
-## 已知未驗證
+- [ ] 重新 build 1.6.0 (8)
+- [ ] 驗證新 icon 喺 launcher／recent apps／adaptive mask 正常
+- [ ] 真機測檔案選擇器、分享、open-with、旋轉、背景切換
+- [ ] 大型／掃描／多頁 PDF 壓力測試
+- [ ] 決定廣告去留
+- [ ] minify／shrinkResources／ProGuard
+- [ ] 正式 signing／Play App Signing
+- [ ] 產生 AAB
+- [ ] 更新 repo `release/` 同網頁下載連結
 
-呢個外殼喺**冇 Android SDK 嘅機器上寫成**，未經編譯或真機測試。第一次建置可能需要修正 Gradle／Kotlin 版本細節。
+詳細 Play 流程睇 [../GOOGLE-PLAY-HANDOFF.md](../GOOGLE-PLAY-HANDOFF.md)。

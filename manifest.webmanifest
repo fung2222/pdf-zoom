@@ -1,7 +1,7 @@
 {
-  "name": "快圖 PDF 閱讀器",
-  "short_name": "快圖 PDF",
-  "description": "開 PDF 即刻睇，放大到 6000% 都唔起格，內建文字尋找。",
+  "name": "快圖PDF",
+  "short_name": "快圖PDF",
+  "description": "開 PDF 即刻睇，放大到 10000% 都唔起格，內建文字尋找。",
   "lang": "zh-Hant-HK",
   "start_url": "./",
   "scope": "./",
@@ -13,6 +13,22 @@
     { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
     { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
     { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    {
+      "name": "最近開啟",
+      "short_name": "最近",
+      "description": "直接睇最近開過嘅 PDF。",
+      "url": "./?tab=recent",
+      "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "收藏",
+      "short_name": "收藏",
+      "description": "直接睇收藏咗嘅 PDF。",
+      "url": "./?tab=favorites",
+      "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }]
+    }
   ],
   "share_target": {
     "action": "share-target",

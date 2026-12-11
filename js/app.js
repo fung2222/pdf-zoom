@@ -2,7 +2,7 @@ import { openDocument, warmup, engineStats, usingNative, releaseTextEngine } fro
 
 // Replaced with the commit sha when a build is published, so the phone can
 // show which code it is actually running.
-const BUILD = 'v43';
+const BUILD = 'v55';
 
 const stage = document.getElementById('stage');
 const canvas = document.getElementById('view');   // retired: kept only as an anchor element
@@ -24,7 +24,7 @@ let currentFileId = null;
 const loadingIndicator = document.getElementById('loadingIndicator');
 const loadingText = document.getElementById('loadingText');
 let loadingCount = 0;
-function beginLoading(label = '載入中…') {
+function beginLoading(label = t('load.default')) {
   loadingCount++;
   if (loadingText) loadingText.textContent = label;
   if (loadingIndicator) loadingIndicator.hidden = false;
@@ -45,8 +45,8 @@ function applyTheme(theme) {
   const next = theme === 'light' ? 'light' : 'dark';
   document.documentElement.dataset.theme = next;
 
-  const label = document.getElementById('themeLabel');
-  if (label) label.textContent = next === 'dark' ? '明亮' : '黑暗';
+  const label = document.getElementById('menuThemeLabel');
+  if (label) label.textContent = next === 'dark' ? t('theme.toLight') : t('theme.toDark');
   const meta = document.querySelector('meta[name="theme-color"]');
   if (meta) meta.content = next === 'dark' ? '#0b0b0c' : '#f4f5f7';
 
@@ -56,9 +56,204 @@ function applyTheme(theme) {
 function toggleTheme() {
   applyTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
 }
+/* ---------------- language ---------------- */
+// One dictionary drives both the static [data-i18n] markup in index.html and
+// every UI string the JS sets at runtime. Default Chinese; EN is one tap.
+const I18N = {
+  zh: {
+    'app.title': '快圖PDF',
+    'app.tagline': '精簡 · 快速 · 小巧',
+    'lang.aria': '切換至英文',
+    'menu.aria': '更多選項',
+    'theme.aria': '切換明亮或黑暗模式',
+    'theme.toDark': '黑暗',
+    'theme.toLight': '明亮',
+    'home.openPdf': '開啟 PDF',
+    'home.openPdfHint': '從手機選擇檔案',
+    'install.badge': '加到主畫面 · 離線可用',
+    'install.install': '安裝 App',
+    'install.installed': '已加入主畫面',
+    'install.apk': '下載 APK v1.6.5',
+    'install.help': '書籤／主畫面教學',
+    'install.note': 'PWA 離線可用；APK 就係獨立 Android App，兩者可以同時保留。',
+    'tab.recent': '最近開啟',
+    'tab.favorites': '收藏',
+    'home.empty.recent': '尚未開啟 PDF。可以選擇檔案，或從 WhatsApp 分享進來。',
+    'home.empty.favorites': '未有收藏的 PDF',
+    'stage.drop': '放開即開',
+    'stage.empty': '開啟你想放大睇嘅 PDF',
+    'stage.pick': '揀檔案',
+    'reader.back': '‹ 首頁',
+    'reader.find': '尋找圖內文字',
+    'reader.find.ph': '尋找圖內文字…',
+    'reader.fav': '收藏',
+    'reader.fav.add': '加入收藏',
+    'reader.fav.remove': '取消收藏',
+    'reader.fit': '符合闊度',
+    'reader.fitShort': '符合',
+    'reader.prev': '上一頁',
+    'reader.next': '下一頁',
+    'reader.zoomIn': '放大',
+    'reader.zoomOut': '縮小',
+    'find.prev': '上一個結果',
+    'find.next': '下一個結果',
+    'find.close': '關閉尋找',
+    'find.searching': '尋找中…',
+    'find.none': '冇結果',
+    'load.default': '載入中…',
+    'load.hd': '正在載入高清畫面',
+    'load.opening': '正在開啟 PDF',
+    'load.reading': '正在讀取 PDF 檔案',
+    'load.doc': '正在開啟文件',
+    'err.open': '開唔到呢個 PDF：',
+    'err.pdfOnly': '只支援 PDF 檔案',
+    'badge.partial': '部分區域未能清晰繪製，已保留預覽',
+    'date.fmt': '{0} 月 {1} 日 · {2}:{3}',
+    'stats.none': '未量到實測：開一次 PDF 就會自動記錄',
+    'stats.pages': '{0} 頁',
+    'stats.dl': '下載 {0}s',
+    'stats.first': '首清 {0}s',
+    'stats.nosharp': '未出清晰畫面',
+    'stats.pgcost': '頁成本 {0}ms',
+    'stats.err': '開檔錯誤：{0}',
+    'stats.last': '上次：',
+    'build.ver': '版本 ',
+    'build.build': '建置 ',
+    'help.ios.title': 'iPhone／iPad 加入主畫面',
+    'help.ios.s1': '喺 Safari 底部撳「分享」',
+    'help.ios.s2': '落去揀「加入主畫面」',
+    'help.ios.s3': '撳「新增」，之後喺主畫面開「快圖 PDF」',
+    'help.android.title': 'Android 加入主畫面／書籤',
+    'help.android.s1': '喺 Chrome 右上角撳「⋮」',
+    'help.android.s2': '揀「安裝應用程式」或「加入主畫面」',
+    'help.android.s3': '只想儲存網址，就揀「新增書籤」',
+    'help.desktop.title': '加入主畫面／書籤',
+    'help.desktop.s1': 'Android Chrome：右上角「⋮」→「安裝應用程式」',
+    'help.desktop.s2': 'iPhone／iPad Safari：底部「分享」→「加入主畫面」',
+    'help.desktop.s3': '桌面瀏覽器：按 Ctrl／Cmd + D 加入書籤',
+    'perf.file': '{0}  檔 {1}MB',
+    'perf.dlopen': '下載 {0}ms  開檔→清 {1}ms',
+    'perf.engine': '引擎 {0}ms  解析 {1}ms',
+    'perf.open': '開檔 {0}ms  頁成本 {1}ms  {2}px',
+    'perf.tiles': '格數 {0}  {1}MP  清晰 {2}',
+    'perf.lag': '上次延遲 {0}ms  命中 {1}',
+    'perf.long': '長任務 {0}ms  wasm {1}MB',
+    'perf.low': '低階 {0}  重試 {1}',
+  },
+  en: {
+    'app.title': 'PDF Zoom',
+    'app.tagline': 'Light · Fast · Compact',
+    'lang.aria': 'Switch to Chinese',
+    'menu.aria': 'More options',
+    'theme.aria': 'Toggle light or dark mode',
+    'theme.toDark': 'Dark',
+    'theme.toLight': 'Light',
+    'home.openPdf': 'Open PDF',
+    'home.openPdfHint': 'Pick a file from this device',
+    'install.badge': 'Add to home screen · Works offline',
+    'install.install': 'Install App',
+    'install.installed': 'On home screen',
+    'install.apk': 'Download APK v1.6.5',
+    'install.help': 'Bookmark / home screen guide',
+    'install.note': 'The PWA works offline; the APK is a standalone Android app — you can keep both.',
+    'tab.recent': 'Recent',
+    'tab.favorites': 'Favorites',
+    'home.empty.recent': 'No PDFs yet. Pick a file, or share one in from WhatsApp.',
+    'home.empty.favorites': 'No favorite PDFs yet.',
+    'stage.drop': 'Release to open',
+    'stage.empty': 'Open the PDF you want to zoom into',
+    'stage.pick': 'Pick file',
+    'reader.back': '‹ Home',
+    'reader.find': 'Find text in drawing',
+    'reader.find.ph': 'Find text in drawing…',
+    'reader.fav': 'Favorite',
+    'reader.fav.add': 'Add to favorites',
+    'reader.fav.remove': 'Remove from favorites',
+    'reader.fit': 'Fit width',
+    'reader.fitShort': 'Fit',
+    'reader.prev': 'Previous page',
+    'reader.next': 'Next page',
+    'reader.zoomIn': 'Zoom in',
+    'reader.zoomOut': 'Zoom out',
+    'find.prev': 'Previous result',
+    'find.next': 'Next result',
+    'find.close': 'Close search',
+    'find.searching': 'Searching…',
+    'find.none': 'No results',
+    'load.default': 'Loading…',
+    'load.hd': 'Loading high-resolution image',
+    'load.opening': 'Opening PDF',
+    'load.reading': 'Reading PDF file',
+    'load.doc': 'Opening document',
+    'err.open': "Couldn't open this PDF: ",
+    'err.pdfOnly': 'PDF files only',
+    'badge.partial': 'Some areas kept the preview (rendering not sharp)',
+    'date.fmt': '{0}/{1} · {2}:{3}',
+    'stats.none': 'No measurement yet — open a PDF once and it will be recorded',
+    'stats.pages': '{0} pg',
+    'stats.dl': 'dl {0}s',
+    'stats.first': '1st sharp {0}s',
+    'stats.nosharp': 'no clear frame',
+    'stats.pgcost': 'pg cost {0}ms',
+    'stats.err': 'open error: {0}',
+    'stats.last': 'Last: ',
+    'build.ver': 'ver ',
+    'build.build': 'build ',
+    'help.ios.title': 'Add to Home Screen on iPhone / iPad',
+    'help.ios.s1': 'Tap Share at the bottom of Safari',
+    'help.ios.s2': 'Scroll down and choose "Add to Home Screen"',
+    'help.ios.s3': 'Tap "Add", then open the app from your home screen',
+    'help.android.title': 'Home screen / bookmark on Android',
+    'help.android.s1': 'Tap ⋮ in the top right of Chrome',
+    'help.android.s2': 'Choose "Install app" or "Add to Home screen"',
+    'help.android.s3': 'Just want the link? Choose "Add bookmark"',
+    'help.desktop.title': 'Home screen / bookmark',
+    'help.desktop.s1': 'Android Chrome: ⋮ (top right) → "Install app"',
+    'help.desktop.s2': 'iPhone / iPad Safari: Share → "Add to Home Screen"',
+    'help.desktop.s3': 'Desktop: press Ctrl / Cmd + D to bookmark',
+    'perf.file': '{0}  file {1}MB',
+    'perf.dlopen': 'fetch {0}ms  open→sharp {1}ms',
+    'perf.engine': 'engine {0}ms  parse {1}ms',
+    'perf.open': 'open {0}ms  pgCost {1}ms  {2}px',
+    'perf.tiles': 'tiles {0}  {1}MP  sharp {2}',
+    'perf.lag': 'last lag {0}ms  hits {1}',
+    'perf.long': 'long task {0}ms  wasm {1}MB',
+    'perf.low': 'low mem {0}  retries {1}',
+  },
+};
+let lang = 'zh';
+function t(key, ...vars) {
+  const table = I18N[lang] || I18N.zh;
+  let s = table[key];
+  if (s === undefined) s = I18N.zh[key];
+  if (s === undefined) return key;
+  vars.forEach((v, i) => { s = s.split('{' + i + '}').join(String(v)); });
+  return s;
+}
+function applyLang(next) {
+  lang = next === 'en' ? 'en' : 'zh';
+  document.documentElement.lang = lang === 'en' ? 'en' : 'zh-Hant';
+  document.title = t('app.title');
+  document.querySelectorAll('[data-i18n]').forEach((el) => { const v = t(el.dataset.i18n); if (v !== undefined) el.textContent = v; });
+  document.querySelectorAll('[data-i18n-title]').forEach((el) => el.setAttribute('title', t(el.dataset.i18nTitle)));
+  document.querySelectorAll('[data-i18n-aria]').forEach((el) => el.setAttribute('aria-label', t(el.dataset.i18nAria)));
+  document.querySelectorAll('[data-i18n-ph]').forEach((el) => el.setAttribute('placeholder', t(el.dataset.i18nPh)));
+  const langLabel = document.getElementById('menuLangLabel');
+  if (langLabel) langLabel.textContent = lang === 'zh' ? 'English' : '中文';
+  const installBtn = document.getElementById('installBtn');
+  if (installBtn) installBtn.textContent = standaloneMode() ? t('install.installed') : t('install.install');
+  try { localStorage.setItem('pdf-zoom-lang', lang); } catch {}
+  applyTheme(document.documentElement.dataset.theme || 'dark');   // refresh themeLabel text
+  renderHome();
+}
+function toggleLang() { applyLang(lang === 'zh' ? 'en' : 'zh'); }
+try { applyLang(localStorage.getItem('pdf-zoom-lang') || 'zh'); } catch { applyLang('zh'); }
+
 try { applyTheme(localStorage.getItem('pdf-zoom-theme') || 'dark'); } catch { applyTheme('dark'); }
 
-const MAX_ZOOM_RATIO = 60;     // 6000% relative to fit-to-width
+
+
+const MAX_ZOOM_RATIO = 100;    // 10000% relative to fit-to-width
 function maxScale() { return fitScale * MAX_ZOOM_RATIO; }
 const DPR = () => Math.min(window.devicePixelRatio || 1, 3);
 
@@ -204,18 +399,18 @@ function renderLastRun() {
   let rec = null;
   try { rec = JSON.parse(localStorage.getItem('pz-last-run') || 'null'); } catch { /* ignore */ }
   if (!rec || !rec.at) {
-    el.textContent = '未量到實測：開一次 PDF 就會自動記錄';
+    el.textContent = t('stats.none');
     el.hidden = false;
     return;
   }
   const parts = [rec.name || 'PDF', `${rec.mb}MB`];
-  if (rec.pages && rec.pages > 1) parts.push(`${rec.pages} 頁`);
-  if (rec.fetchMs) parts.push(`下載 ${(rec.fetchMs / 1000).toFixed(1)}s`);
-  if (rec.firstMs) parts.push(`首清 ${(rec.firstMs / 1000).toFixed(1)}s`);
-  else parts.push('未出清晰畫面');
-  if (rec.pageCostMs) parts.push(`頁成本 ${rec.pageCostMs}ms`);
-  if (rec.error) parts.push(`開檔錯誤：${rec.error}`);
-  el.textContent = '上次：' + parts.join(' · ');
+  if (rec.pages && rec.pages > 1) parts.push(t('stats.pages', rec.pages));
+  if (rec.fetchMs) parts.push(t('stats.dl', (rec.fetchMs / 1000).toFixed(1)));
+  if (rec.firstMs) parts.push(t('stats.first', (rec.firstMs / 1000).toFixed(1)));
+  else parts.push(t('stats.nosharp'));
+  if (rec.pageCostMs) parts.push(t('stats.pgcost', rec.pageCostMs));
+  if (rec.error) parts.push(t('stats.err', rec.error));
+  el.textContent = t('stats.last') + parts.join(' · ');
   el.hidden = false;
 }
 
@@ -241,7 +436,7 @@ function renderFailNotice() {
   const now = performance.now();
   if (now - failNoticeAt < 8000 || !badge) return;
   failNoticeAt = now;
-  badge.textContent = '部分區域未能清晰繪製，已保留預覽';
+  badge.textContent = t('badge.partial');
   badge.hidden = false;
   clearTimeout(badgeTimer);
   badgeTimer = setTimeout(() => { badge.hidden = true; }, 4000);
@@ -851,7 +1046,7 @@ async function renderDetail({ buffered = false, showLoading = true } = {}) {
 
   const token = ++tileToken;
   if (tileTask) { try { tileTask.cancel(); stats.cancels++; } catch {} tileTask = null; }
-  if (showLoading) beginLoading('正在載入高清畫面');
+  if (showLoading) beginLoading(t('load.hd'));
   const ctx = {
     token, pageRef, pageNo, generation, pageW, pageH, bucket,
     started: performance.now(), firstShown: false, buffered,
@@ -1020,10 +1215,14 @@ const pointers = new Map();
 let dragStart = null, pinchStart = null;
 let tapInfo = { t: 0, x: 0, y: 0 };
 let moved = 0;
+let tapChromeHidden = false;   // chrome state when the finger landed
 
 stage.addEventListener('pointerdown', (e) => {
   if (!pdf) return;
-  if (pointers.size === 0) cancelHiRender();
+  if (pointers.size === 0) {
+    cancelHiRender();
+    tapChromeHidden = document.body.classList.contains('hide-chrome');
+  }
   stage.setPointerCapture(e.pointerId);
   pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
   gestureActive = true;
@@ -1111,19 +1310,24 @@ function endPointer(e) {
       const dbl = now - tapInfo.t < 320 && Math.hypot(e.clientX - tapInfo.x, e.clientY - tapInfo.y) < 40;
       if (dbl) {
         tapInfo.t = 0;
-        const zoomedIn = s > fitScale * 1.9;
-        if (zoomedIn) { fitWidth(); render({ immediate: true }); } else { zoomAt(e.clientX, e.clientY, 2.6); render({ immediate: true }); }
+        // Each double tap zooms deeper (2x at the tapped point) until the cap;
+        // one more double tap at 10000% returns to fit-width.
+        if (s >= maxScale() * 0.999) { fitWidth(); render({ immediate: true }); }
+        else { zoomAt(e.clientX, e.clientY, 2); render({ immediate: true }); }
         flashZoom();
         return;
       }
       tapInfo = { t: now, x: e.clientX, y: e.clientY };
-      // single tap toggles chrome
-      if (document.body.classList.contains('hide-chrome')) {
+      // single tap toggles chrome: hide every button, or bring them back.
+      if (tapChromeHidden) {
+        render({ immediate: true });
         showChrome();
       } else {
         clearTimeout(chromeTimer);
         document.body.classList.add('hide-chrome');
+        render({ immediate: true });
       }
+      return;
     }
     render({ immediate: true });
     showChrome();
@@ -1169,18 +1373,17 @@ async function openPdf(data, name, existingFileId = null) {
   homeEl.hidden = true;
   stage.hidden = false;
   topEl.hidden = false;
-  beginLoading('正在開啟 PDF');
+  beginLoading(t('load.opening'));
   findState.matches = [];
   findState.index = -1;
   findState.token++;
   drawFindOverlay();
   emptyEl.hidden = true;
   await nextPaint();                 // let the spinner paint before we block
-  // pdf.js TRANSFERS the buffer to its worker, so keep a copy for IndexedDB first
-  // Keeping a second copy for the library costs real RAM on a phone: a 100MB
-  // drawing would be 200MB before anything is drawn. Past 40MB we simply open
-  // it without filing it under 最近開啟.
-  const keep = data.byteLength <= 40e6 ? data.slice(0) : null;
+  // Do not copy the PDF before it has rendered: on a 40MB drawing the old
+  // slice() added a second full copy at the most memory-sensitive moment.
+  // IndexedDB is written after the first page is on screen instead.
+  const canKeep = data.byteLength <= 40e6;
   try {
     const doc = await openDocument(data);
     if (openId !== documentGeneration) {
@@ -1198,7 +1401,7 @@ async function openPdf(data, name, existingFileId = null) {
     pageCount = doc.numPages;
     pageNum = 1;
     session.pages = pageCount;
-    session.name = lastFile && lastFile.name;
+    session.name = name || 'document.pdf';
     saveSessionSummary();
     await loadPage(1, { keepView: false });
     topEl.hidden = false; bottomEl.hidden = false;
@@ -1209,9 +1412,11 @@ async function openPdf(data, name, existingFileId = null) {
     topEl.hidden = false; bottomEl.hidden = false;
     pgLabel.hidden = false; fitBtn.hidden = false;
     showChrome();
-    // Do not hold the first visible page behind IndexedDB writes.
+    // Do not hold the first visible page behind IndexedDB writes (or a large
+    // defensive copy of the PDF). The library only needs the original bytes;
+    // make the persistence copy after the user already has something on screen.
     void (async () => {
-      const savedId = keep ? await saveRecentFile(keep, lastFile.name, existingFileId) : null;
+      const savedId = canKeep ? await saveRecentFile(data.slice(0), lastFile.name, existingFileId) : null;
       if (openId !== documentGeneration) return;
       currentFileId = savedId;
       lastFile.id = savedId;
@@ -1222,7 +1427,7 @@ async function openPdf(data, name, existingFileId = null) {
       console.error(err);
       session.error = (err && err.message) ? String(err.message).slice(0, 80) : String(err).slice(0, 80);
       saveSessionSummary();
-      alert('開唔到呢個 PDF：' + (err && err.message ? err.message : err));
+      alert(t('err.open') + (err && err.message ? err.message : err));
       emptyEl.hidden = false;
     }
   } finally {
@@ -1295,10 +1500,10 @@ function prettyName(name) {
 async function handleFile(file) {
   if (!file) return;
   if (!/pdf$/i.test(file.name || '') && file.type !== 'application/pdf') {
-    alert('只支援 PDF 檔案');
+    alert(t('err.pdfOnly'));
     return;
   }
-  beginLoading('正在讀取 PDF 檔案');
+  beginLoading(t('load.reading'));
   try {
     const buf = await file.arrayBuffer();
     await openPdf(new Uint8Array(buf), prettyName(file.name));
@@ -1311,16 +1516,115 @@ fileInput.addEventListener('change', (e) => {
   handleFile(f);
 });
 
+/* PWA install + browser bookmark guidance. Browsers only allow a real install
+ * prompt when they fire beforeinstallprompt; otherwise the button opens exact
+ * platform instructions instead of doing nothing. */
+let deferredInstallPrompt = null;
+function standaloneMode() {
+  return window.matchMedia && window.matchMedia('(display-mode: standalone)').matches || !!navigator.standalone;
+}
+function installHelpSteps() {
+  const ua = navigator.userAgent || '';
+  if (/iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) {
+    return {
+      title: t('help.ios.title'),
+      steps: [t('help.ios.s1'), t('help.ios.s2'), t('help.ios.s3')]
+    };
+  }
+  if (/Android/.test(ua)) {
+    return {
+      title: t('help.android.title'),
+      steps: [t('help.android.s1'), t('help.android.s2'), t('help.android.s3')]
+    };
+  }
+  return {
+    title: t('help.desktop.title'),
+    steps: [t('help.desktop.s1'), t('help.desktop.s2'), t('help.desktop.s3')]
+  };
+}
+function showInstallHelp(show) {
+  const panel = document.getElementById('installHelp');
+  const toggle = document.getElementById('bookmarkHelpBtn');
+  if (!panel || !toggle) return;
+  const next = show === undefined ? panel.hidden : !!show;
+  panel.hidden = !next;
+  toggle.setAttribute('aria-expanded', String(next));
+  if (!next) return;
+  const help = installHelpSteps();
+  panel.innerHTML = [
+    `<p>${help.title}</p>`,
+    `<ol>${help.steps.map((step) => `<li>${step}</li>`).join('')}</ol>`,
+    `<div class="install-note">${t('install.note')}</div>`,
+  ].join('');
+}
+async function requestInstall() {
+  showInstallHelp(false);
+  if (!deferredInstallPrompt) {
+    showInstallHelp(true);
+    return;
+  }
+  const promptEvent = deferredInstallPrompt;
+  deferredInstallPrompt = null;
+  try {
+    await promptEvent.prompt();
+    const choice = await promptEvent.userChoice;
+    if (choice && choice.outcome !== 'accepted') showInstallHelp(true);
+  } catch {
+    showInstallHelp(true);
+  }
+}
+function wireInstallCard() {
+  const button = document.getElementById('installBtn');
+  const toggle = document.getElementById('bookmarkHelpBtn');
+  if (window.NativePdf) {
+    const card = document.querySelector('.install-card');
+    if (card) card.hidden = true;
+    return;
+  }
+  if (!button || !toggle) return;
+  const setInstalled = () => {
+    button.textContent = standaloneMode() ? t('install.installed') : t('install.install');
+  };
+  setInstalled();
+  window.addEventListener('beforeinstallprompt', (event) => {
+    event.preventDefault();
+    deferredInstallPrompt = event;
+    button.textContent = t('install.install');
+  });
+  window.addEventListener('appinstalled', () => {
+    deferredInstallPrompt = null;
+    setInstalled();
+    showInstallHelp(false);
+  });
+  button.addEventListener('click', requestInstall);
+  toggle.addEventListener('click', () => showInstallHelp());
+}
+wireInstallCard();
+
 document.getElementById('openBtn').addEventListener('click', () => openFind(findBar.hidden));
 document.getElementById('homeOpen').addEventListener('click', () => fileInput.click());
 document.getElementById('homeRecent').addEventListener('click', () => { homeMode='recent'; renderHome(); });
 document.getElementById('homeFavorites').addEventListener('click', () => { homeMode='favorites'; renderHome(); });
-document.getElementById('themeToggle').addEventListener('click', toggleTheme);
+/* home "..." menu: theme + language in one dropdown */
+const homeMenu = document.getElementById('homeMenu');
+const menuBtn = document.getElementById('menuBtn');
+menuBtn.addEventListener('click', (e) => {
+  e.stopPropagation();
+  const open = homeMenu.hidden;
+  homeMenu.hidden = !open;
+  menuBtn.setAttribute('aria-expanded', String(open));
+});
+document.addEventListener('click', (e) => {
+  if (!homeMenu.hidden && !homeMenu.contains(e.target) && e.target !== menuBtn) {
+    homeMenu.hidden = true;
+    menuBtn.setAttribute('aria-expanded', 'false');
+  }
+});
+document.getElementById('menuTheme').addEventListener('click', () => { toggleTheme(); homeMenu.hidden = true; menuBtn.setAttribute('aria-expanded', 'false'); });
+document.getElementById('menuLang').addEventListener('click', () => { toggleLang(); homeMenu.hidden = true; menuBtn.setAttribute('aria-expanded', 'false'); });
 document.getElementById('backHome').addEventListener('click', closeReaderToHome);
 currentFavoriteBtn.addEventListener('click', toggleCurrentFavorite);
 document.getElementById('pick').addEventListener('click', () => fileInput.click());
-document.getElementById('next').addEventListener('click', nextPage);
-document.getElementById('prev').addEventListener('click', prevPage);
 document.getElementById('zoomIn').addEventListener('click', () => { zoomAt(cw / 2, ch / 2, 1.5); render({ immediate: true }); flashZoom(); });
 document.getElementById('zoomOut').addEventListener('click', () => { zoomAt(cw / 2, ch / 2, 1 / 1.5); render({ immediate: true }); flashZoom(); });
 fitBtn.addEventListener('click', () => { fitWidth(); render({ immediate: true }); flashZoom(); });
@@ -1504,7 +1808,7 @@ async function getLibraryFiles() {
 
 async function renderHome() {
   if (!homeList) return;
-  homeTitle.textContent = homeMode === 'favorites' ? '收藏' : '最近開啟';
+  homeTitle.textContent = t(homeMode === 'favorites' ? 'tab.favorites' : 'tab.recent');
   document.getElementById('homeRecent').classList.toggle('active', homeMode === 'recent');
   document.getElementById('homeFavorites').classList.toggle('active', homeMode === 'favorites');
   homeList.replaceChildren();
@@ -1513,7 +1817,7 @@ async function renderHome() {
   if (!shown.length) {
     const empty = document.createElement('div');
     empty.className = 'home-empty';
-    empty.textContent = homeMode === 'favorites' ? '未有收藏的 PDF' : '尚未開啟 PDF。可以選擇檔案，或從 WhatsApp 分享進來。';
+    empty.textContent = t(homeMode === 'favorites' ? 'home.empty.favorites' : 'home.empty.recent');
     homeList.appendChild(empty);
     return;
   }
@@ -1529,11 +1833,11 @@ async function renderHome() {
     const sub = document.createElement('span');
     sub.className = 'file-date';
     const when = new Date(file.openedAt || Date.now());
-    sub.textContent = `${when.getMonth() + 1} 月 ${when.getDate()} 日 · ${String(when.getHours()).padStart(2, '0')}:${String(when.getMinutes()).padStart(2, '0')}`;
+    sub.textContent = t('date.fmt', when.getMonth() + 1, when.getDate(), String(when.getHours()).padStart(2, '0'), String(when.getMinutes()).padStart(2, '0'));
     open.append(title, sub);
     open.addEventListener('click', async () => {
       if (!file.blob) return;
-      beginLoading('正在開啟文件');
+      beginLoading(t('load.doc'));
       try {
         const buf = await file.blob.arrayBuffer();
         await openPdf(new Uint8Array(buf), file.name, file.id);
@@ -1542,7 +1846,7 @@ async function renderHome() {
     const fav = document.createElement('button');
     fav.className = 'file-favorite' + (file.favorite ? ' selected' : '');
     fav.type = 'button';
-    fav.setAttribute('aria-label', file.favorite ? '取消收藏' : '加入收藏');
+    fav.setAttribute('aria-label', t(file.favorite ? 'reader.fav.remove' : 'reader.fav.add'));
     fav.textContent = file.favorite ? '★' : '☆';
     fav.addEventListener('click', async () => {
       const db = await idb();
@@ -1752,11 +2056,10 @@ function idb() {
 let buildInfoShown = false;
 let buildSwName = '';
 async function showBuildInfo() {
-  const el = document.getElementById('buildInfo');
+  const el = document.getElementById('menuVersion');
   if (!el) return;
   if (!buildInfoShown) {
     buildInfoShown = true;
-    watchLongPress(el);
     watchLongPress(zoomLabel);
   }
   let sw = '';
@@ -1768,8 +2071,8 @@ async function showBuildInfo() {
   hash = BUILD;
   buildSwName = sw || buildSwName;
   const parts = [];
-  if (sw) parts.push(sw.replace('pdf-zoom-', '版本 '));
-  if (hash) parts.push('建置 ' + hash);
+  if (sw) parts.push(sw.replace('pdf-zoom-', t('build.ver')));
+  if (hash) parts.push(t('build.build') + hash);
   if (!parts.length) return;
   el.textContent = parts.join(' · ');
   el.hidden = false;
@@ -1801,14 +2104,14 @@ function togglePerfPanel() {
     if (!perfPanel || !window.__pz) return;
     const p = __pz.perf();
     perfPanel.textContent = [
-      `${buildSwName || '?'}  檔 ${session.fileMb}MB`,
-      `下載 ${session.fetchMs}ms  開檔→清 ${session.firstSharpMs}ms`,
-      `引擎 ${session.engineMs || 0}ms  解析 ${session.parseMs || 0}ms`,
-      `開檔 ${session.openCostMs || 0}ms  頁成本 ${pageRenderCostMs}ms  ${TILE_PX}px`,
-      `格數 ${p.tileCount}  ${p.tileCacheMpx}MP  清晰 ${p.sharpness}`,
-      `上次延遲 ${session.lastSharpMs}ms  命中 ${p.cacheHits}`,
-      `長任務 ${p.longTaskMaxMs}ms  wasm ${engineStats.wasmHeapMb}MB`,
-      `低階 ${p.lowMemory}  重試 ${p.reducedPasses}`,
+      t('perf.file', buildSwName || '?', session.fileMb),
+      t('perf.dlopen', session.fetchMs, session.firstSharpMs),
+      t('perf.engine', session.engineMs || 0, session.parseMs || 0),
+      t('perf.open', session.openCostMs || 0, pageRenderCostMs, TILE_PX),
+      t('perf.tiles', p.tileCount, p.tileCacheMpx, p.sharpness),
+      t('perf.lag', session.lastSharpMs, p.cacheHits),
+      t('perf.long', p.longTaskMaxMs, engineStats.wasmHeapMb),
+      t('perf.low', p.lowMemory, p.reducedPasses),
     ].join('\n');
   }, 500);
 }
@@ -1949,6 +2252,16 @@ function matchesInText(text, boxes, pageIndex, needle) {
   return found;
 }
 
+function searchPageOrder(total, start) {
+  // A user looking for a grid reference is almost always working around the
+  // page already on screen. Searching page 1 first makes a common multi-page
+  // plan jump away before the useful match is even checked.
+  const order = [];
+  for (let n = start; n <= total; n++) order.push(n);
+  for (let n = 1; n < start; n++) order.push(n);
+  return order;
+}
+
 async function runFind(rawQuery) {
   const query = (rawQuery || '').trim().toLowerCase();
   findState.query = query;
@@ -1959,9 +2272,10 @@ async function runFind(rawQuery) {
   if (!query || !pdf) { updateFindCount(); return; }
 
   findState.busy = true;
-  updateFindCount('尋找中…');
+  updateFindCount(t('find.searching'));
   const total = pageCount;
-  for (let n = 1; n <= total; n++) {
+  const startPage = Math.max(1, Math.min(total, pageNum));
+  for (const n of searchPageOrder(total, startPage)) {
     if (token !== findState.token) return;      // a newer search took over
     let pg;
     try { pg = n === pageNum ? page : await pdf.getPage(n); } catch { continue; }
@@ -1992,7 +2306,7 @@ function updateFindCount(text) {
   }
   if (!findState.query) { findCountEl.hidden = true; return; }
   if (!findState.matches.length) {
-    findCountEl.textContent = '冇結果';
+    findCountEl.textContent = t('find.none');
     findCountEl.hidden = false;
     return;
   }
@@ -2138,7 +2452,10 @@ document.getElementById('findClose').addEventListener('click', () => openFind(fa
       }
     } catch (e) { console.warn('url open failed', e); }
   }
-  // A normal app launch always starts on the library home screen.
+  // A normal app launch starts on the library home screen. Manifest app
+  // shortcuts land here as ?tab=recent or ?tab=favorites.
+  const launchTab = qs.get('tab');
+  if (launchTab === 'recent' || launchTab === 'favorites') homeMode = launchTab;
   stage.hidden = true;
   topEl.hidden = true; bottomEl.hidden = true;
   homeEl.hidden = false;
