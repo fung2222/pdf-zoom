@@ -5,6 +5,8 @@
 
 ---
 
+> **方向確認（2026-12-11）**：用戶明確做 APK 版係為咗**日後加 Google AdMob 廣告**（PWA 冇廣告）。用戶已有 Play 開發者帳號（之前上架過一個 app），而家只欠 AdMob。gradle 版已預留 AdMob test IDs＋UMP；手動測試 build 刻意無廣告。正式 release keystore 已生成（2026-12-12，alias `pdfzoom`，有效期至 2056，**密碼只由用戶私下保存，唔會入 git**）。
+
 ## 1. 上架前一句話總結
 
 Web／PWA 已準備到 v55（10000% 上限＋無框「PDF」icon＋`⋯` 菜單中英切換＋單擊隱藏／雙擊逐級放大＋版號收入設定菜單＋APK 下載指向 v1.6.5）；Android 已有 v1.6.5 (13) 測試 APK。  
@@ -155,3 +157,54 @@ v1.6 測試 build 已經完全移除廣告（冇 AdMob、冇 UMP、冇網絡權�
 - v1.6.5 APK 係 debug-signed 測試 build，可以裝機試，但唔可以直接上架。上架前記得改名對應商店名單（建議「快圖PDF」）。
 - 有 debug keystore 唔等於可以正式上架。
 - `HANDOVER.md` 係工程交接；`GOOGLE-PLAY-HANDOFF.md` 係上架流程。
+
+---
+
+## 9. 優化建議（路線圖）
+
+### 已知瓶頸
+- **大工程圖首次開檔慢**（10–15s）：呢類 3000×2000pt+ 純向量圖，WASM PDFium 單線程每一格 rasterize 要 ~1.2s。普通文件冇問題。
+- **APK 睇唔到圖層／annotation**：系統 `PdfRenderer` API 限制（見 HANDOVER 故障紀錄）。
+
+### 優化方向（按性價比排）
+1. **P1 — 開檔體感**：coarse overlay 再降分辨率、首屏優先用上次 snapshot（`blitSnapshot` 已有路徑，加強觸發率）、低階機自動降 DPR。
+2. **P1 — APK 圖層支援**：喺 `render-engine.js` 加 `forceWasm` 路徑，APK 內行 PDFium WASM 取代 `PdfRenderer`。**代價**：APK +5MB、大圖再慢啲；**同 AdMob 冇衝突**（廣告係 WebView 外面嘅原生 view）。做完就係市面少數免費都睇到圖層嘅 PDF app。
+3. **P2 — WASM 多線程（pthread）**：tile 並行渲染，快 2–4 倍，但 build 複雜度高。
+4. **P2 — SW pre-cache**：安裝 PWA 時預先快取 engine，第一次開檔快啲。
+5. **P3 — 最近開啟縮圖**：用 snapshot 做卡片預覽圖。
+
+## 10. 廣告策略建議
+
+- **格式**：Banner 常駐底部（而家 gradle layout 已係 WebView 下面、唔遮閱讀區）＋ Interstitial 限「開第 3–5 份文件先彈一次」，**唔好開檔即彈**（用戶會卸載）。
+- **鐵律**：debug／測試 build 永遠用 Google test IDs；真 ID 只入 release build。自己千祈唔好撳自己 app 嘅廣告（會封 AdMob 戶口）。
+- **合規**：UMP 歐洲同意流程（gradle 已有）；私隱政策要披露 AdMob 數據收集；Play「資料安全」表格如實填；目標年齡揀「否」（非兒童 app）。
+- **現實預期**：工具類 banner eCPM 偏低（約 US$0.1–0.5），收入靠下載量；interstitial 高啲但太密會趕客。建議初期淨係 banner，穩定後先加 interstitial。
+
+## 11. APK／AAB 打包方法
+
+### 測試 APK（debug-signed，畀用戶試機）
+純 Java manual pipeline，唔使 gradle：
+```
+aapt2 compile res → aapt2 link（assets=web 版、--version-code N）→
+javac --release 8 → d8 --min-api 24 → zip classes.dex（stored）→
+zipalign -p 4 → apksigner sign（android/app/debug.keystore）
+```
+- 源碼：`android/manual-build/src/`（Java＋manifest＋layout＋res 齊全）
+- 工具鏈備份：`/mnt/agents/toolchain/`（aapt2x、android-35 platform jar、build-tools、Corretto 17；**記住 /mnt 冇 exec bit，要 cp 去 /tmp 先 chmod +x**）
+- 每次 bump `versionCode`＋`versionName`（gradle 同 manual 保持一致）
+
+### 正式 AAB（Google Play 上架用）
+1. 攞到 AdMob 三個 ID 後：換入 `android/app/src/main/res/values/strings.xml`（banner＋interstitial）同 `AndroidManifest.xml` 嘅 `com.google.android.gms.ads.APPLICATION_ID`
+2. `android/app/build.gradle.kts` 已係 13／1.6.5
+3. 用 release keystore：`./gradlew bundleRelease`（記得 `signingConfigs` 指去 `pdfzoom-release.keystore`）
+4. Play Console → 新 app → upload `app-release.aab`
+
+## 12. 下一步（Next Steps）
+
+| 步 | 邊個做 | 內容 |
+|---|---|---|
+| 1 | 用戶 | 開 AdMob 戶口，建 app（包名 `com.fung2222.pdfzoom`），攞 App ID＋Banner ID＋Interstitial ID |
+| 2 | 助手 | 換真 ID、接 release keystore、出 AAB、執商店文案（中英）、更新 PRIVACY.md＋資料安全草擬 |
+| 3 | 用戶 | Play Console 建 app、upload AAB、填商店資料、遞交審批 |
+| 4 | 助手 | 審批後：更新 HANDOVER 狀態、考慮 P1 優化（圖層引擎） |
+| 5 | 雙方 | v1.6.5 手動 APK 真機驗收（icon、手勢、改名）——上架前一定要做 |
