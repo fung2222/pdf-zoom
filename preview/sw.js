@@ -13,7 +13,7 @@ const SHELL = [
 ];
 // The 4.6MB engine binary is cached on first open rather than at install, so a
 // fresh install does not block on it.
-const ENGINE_WASM = 'vendor/pdfium/pdfium.wasm';
+const ENGINE_WASM = '../vendor/pdfium/pdfium.wasm';
 
 self.addEventListener('install', (e) => {
   e.waitUntil(

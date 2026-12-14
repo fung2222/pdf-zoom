@@ -61,7 +61,7 @@ function toggleTheme() {
 // every UI string the JS sets at runtime. Default Chinese; EN is one tap.
 const I18N = {
   zh: {
-    'app.title': '快圖 PDF 閱讀器',
+    'app.title': '快圖PDF',
     'app.tagline': '精簡 · 快速 · 小巧',
     'lang.aria': '切換至英文',
     'menu.aria': '更多選項',
@@ -141,7 +141,7 @@ const I18N = {
     'perf.low': '低階 {0}  重試 {1}',
   },
   en: {
-    'app.title': 'PDF Zoom Reader',
+    'app.title': 'PDF Zoom',
     'app.tagline': 'Light · Fast · Compact',
     'lang.aria': 'Switch to Chinese',
     'menu.aria': 'More options',
@@ -2056,11 +2056,10 @@ function idb() {
 let buildInfoShown = false;
 let buildSwName = '';
 async function showBuildInfo() {
-  const el = document.getElementById('buildInfo');
+  const el = document.getElementById('menuVersion');
   if (!el) return;
   if (!buildInfoShown) {
     buildInfoShown = true;
-    watchLongPress(el);
     watchLongPress(zoomLabel);
   }
   let sw = '';
