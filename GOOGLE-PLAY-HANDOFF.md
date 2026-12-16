@@ -5,7 +5,7 @@
 
 ---
 
-> **方向確認（2026-12-11）**：用戶明確做 APK 版係為咗**日後加 Google AdMob 廣告**（PWA 冇廣告）。用戶已有 Play 開發者帳號（之前上架過一個 app），而家只欠 AdMob。gradle 版已預留 AdMob test IDs＋UMP；手動測試 build 刻意無廣告。正式 release keystore 已生成（2026-12-12，alias `pdfzoom`，有效期至 2056，**密碼只由用戶私下保存，唔會入 git**）。
+> **方向（2026-12-16 用戶拍板）**：**首版無廣告**（APK 無 AdMob、無網絡權限）；私隱政策已改為 HTML 正式頁（`privacy.html`）＋首頁連結，內容為「不收集資料、無廣告」。圖層支援（APK 內改用 PDFium WASM「圖層模式」）用戶揀咗**上架後才做**。正式 release keystore 已生成（2026-12-12，alias `pdfzoom`，有效期至 2056，**密碼只由用戶私下保存，唔會入 git**）。
 
 ## 1. 上架前一句話總結
 
@@ -44,6 +44,8 @@ Web／PWA 已準備到 v55（10000% 上限＋無框「PDF」icon＋`⋯` 菜單�
 - [ ] 真機驗收（見第 4 節）
 
 ---
+
+> 2026-12-16：v1.6.5 (13) 已真機驗收通過（icon、改名、手勢、10000% 放大）。商店文案／feature graphic／5 張截圖／Data safety 草稿已備：見 `store-listing/`。
 
 ## 3. 未完成／必做（P0）
 

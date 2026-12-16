@@ -1,0 +1,19 @@
+PDF Zoom is a lightweight reader built for large PDFs, site drawings and scanned documents.
+
+Features
+- Zoom up to 10000%: pinch to zoom or double-tap to step up, lines and text stay sharp
+- Fast opening: powered by PDFium, large drawings open quickly and pan smoothly
+- Find text in the drawing: jump to matches and highlight them
+- Recent files and favourites: your frequently used drawings are one tap away
+- Works offline: PDFs stay on your device, no internet needed
+- Chinese and English interface, dark and light themes
+- Gestures: tap once to hide or show the toolbars
+
+Privacy
+- No accounts, no sign-in, no tracking
+- PDFs are processed and displayed only on your device, never uploaded
+- The Android app requests no network permission
+
+Made for site drawings, structural plans, floor plans, specifications and scanned documents.
+
+PDF Zoom is free, with no ads.

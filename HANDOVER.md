@@ -158,6 +158,12 @@ PdfBridge.kt
 3. `sw.js` bump `pdf-zoom-v54`、`preview-54`；APK 下載掣（root＋preview＋中英字表）改指 v1.6.4。
 4. 重建 v1.6.4 (12) APK：manual pipeline（Java 源碼喺 `android/manual-build/src/`，證書同之前一致可覆蓋安裝），**未真機測試**。
 
+### v56–v57（首頁重複修正＋私隱政策正式頁）
+
+1. v56：修 `renderHome()` 重疊（`applyLang` 同啟動流程並行呼叫）→ 首頁空狀態／檔案卡唔再重複；`tools/ui-test.py` 加守門斷言。
+2. v57：新增 `privacy.html`（正式私隱頁，中英）；首頁底部「私隱政策」連結；`sw.js` SHELL 加 `privacy.html`；移除 AdMob 描述（首版無廣告）；`sync-preview.py` 加入 `privacy.html`。
+3. 2026-12-16 用戶真機驗收 v1.6.5 通過；拍板首版無廣告、圖層模式上架後做。`store-listing/` 已備商店文案＋feature graphic＋5 張截圖。
+
 ### v55（改名「快圖PDF」＋版號收入 `⋯` 設定＋v1.6.5 APK）
 
 1. **改名**：app 名由「快圖 PDF 閱讀器」改做「**快圖PDF**」——`manifest.webmanifest`（name／short_name）、`android/app/src/main/res/values/strings.xml`、首頁 h1 fallback、installTitle、I18N `app.title`（中「快圖PDF」／英「PDF Zoom」）。APK 檔名都跟住改：`release/快圖PDF-v1.6.5.apk`。
