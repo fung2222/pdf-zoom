@@ -2,7 +2,7 @@ import { openDocument, warmup, engineStats, usingNative, releaseTextEngine } fro
 
 // Replaced with the commit sha when a build is published, so the phone can
 // show which code it is actually running.
-const BUILD = 'v55';
+const BUILD = 'v56';
 
 const stage = document.getElementById('stage');
 const canvas = document.getElementById('view');   // retired: kept only as an anchor element
@@ -20,6 +20,7 @@ const homeList = document.getElementById('homeList');
 const homeTitle = document.getElementById('homeTitle');
 const currentFavoriteBtn = document.getElementById('favoriteBtn');
 let homeMode = 'recent';
+let homeRenderSeq = 0;   // 防止重疊 render（applyLang 同啟動流程都會叫 renderHome）
 let currentFileId = null;
 const loadingIndicator = document.getElementById('loadingIndicator');
 const loadingText = document.getElementById('loadingText');
@@ -1808,12 +1809,15 @@ async function getLibraryFiles() {
 
 async function renderHome() {
   if (!homeList) return;
-  homeTitle.textContent = t(homeMode === 'favorites' ? 'tab.favorites' : 'tab.recent');
-  document.getElementById('homeRecent').classList.toggle('active', homeMode === 'recent');
-  document.getElementById('homeFavorites').classList.toggle('active', homeMode === 'favorites');
+  const seq = ++homeRenderSeq;
+  const mode = homeMode;
+  homeTitle.textContent = t(mode === 'favorites' ? 'tab.favorites' : 'tab.recent');
+  document.getElementById('homeRecent').classList.toggle('active', mode === 'recent');
+  document.getElementById('homeFavorites').classList.toggle('active', mode === 'favorites');
   homeList.replaceChildren();
   const files = await getLibraryFiles();
-  const shown = homeMode === 'favorites' ? files.filter(f=>f.favorite) : files;
+  if (seq !== homeRenderSeq) return;   // 有更新嘅 render 接手，唔好疊多一份
+  const shown = mode === 'favorites' ? files.filter(f=>f.favorite) : files;
   if (!shown.length) {
     const empty = document.createElement('div');
     empty.className = 'home-empty';

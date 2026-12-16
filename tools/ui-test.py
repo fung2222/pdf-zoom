@@ -86,6 +86,8 @@ def main():
             check("閱讀器隱藏", page.evaluate("document.getElementById('stage').hidden"))
             ver = page.text_content("#menuVersion") or ""
             check("版本行有 vNN", bool(re.search(r"v\d+", ver)), ver)
+            empty_n = page.evaluate("document.querySelectorAll('#homeList .home-empty').length")
+            check("首頁空狀態只出一次（唔重複）", empty_n == 1, f"{empty_n} 個")
             theme_before = page.evaluate("getComputedStyle(document.body).backgroundColor")
 
             print("── 開檔 ──")
@@ -156,6 +158,7 @@ def main():
             wait(page, "() => document.querySelectorAll('#homeList .file-card').length > 0", 10000)
             cards = page.evaluate("document.querySelectorAll('#homeList .file-card').length")
             check("最近開啟有紀錄", cards >= 1, cards)
+            check("最近開啟卡冇重複", cards == 1, f"{cards} 張")
 
             print("── 日光／黑夜 ──")
             page.evaluate("document.getElementById('menuBtn').click()")
