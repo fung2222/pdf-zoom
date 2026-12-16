@@ -167,6 +167,29 @@ def main():
             theme_after = page.evaluate("getComputedStyle(document.body).backgroundColor")
             check("切換主題會變色", theme_before != theme_after, f"{theme_before} → {theme_after}")
 
+            print("── 私隱政策 ──")
+            foot = page.evaluate("""() => {
+              const a = document.querySelector('.home-foot a'); const cs = getComputedStyle(a);
+              const bg = getComputedStyle(document.getElementById('home')).backgroundColor;
+              const rgb = c => c.match(/[\d.]+/g).slice(0,3).map(Number);
+              const op = parseFloat(cs.opacity);
+              const fg = rgb(cs.color), bk = rgb(bg);
+              const mix = fg.map((v,i)=>v*op + bk[i]*(1-op));
+              const lum = c => { const [r,g,b] = c.map(v=>{v/=255; return v<=0.03928? v/12.92 : Math.pow((v+0.055)/1.055,2.4)}); return 0.2126*r+0.7152*g+0.0722*b; };
+              const L1 = lum(mix), L2 = lum(bk);
+              return { ratio: (Math.max(L1,L2)+0.05)/(Math.min(L1,L2)+0.05), h: a.getBoundingClientRect().height };
+            }""")
+            check("私隱連結對比 >= 4.5（日光）", foot["ratio"] >= 4.5, round(foot["ratio"], 2))
+            check("私隱連結觸控高度 >= 44px", foot["h"] >= 44, round(foot["h"], 1))
+            link = page.evaluate("(() => { const a = document.querySelector('.home-foot a'); return a ? {href: a.getAttribute('href'), text: a.textContent.trim(), visible: a.offsetParent !== null} : null })()")
+            check("首頁有私隱政策連結", bool(link and link["href"] == "privacy.html" and link["visible"]), link)
+            page.goto(f"{base}/privacy.html", wait_until="load")
+            ptxt = page.inner_text("body")
+            check("私隱頁標題正確", "私隱政策" in (page.title() or "") and "快圖PDF" in ptxt, page.title())
+            check("私隱頁冇提 AdMob（首版無廣告）", "AdMob" not in ptxt and "廣告 ID" not in ptxt and "advertising ID" not in ptxt.lower(), "仲有 AdMob／廣告 ID 字眼")
+            page.goto(f"{base}/index.html", wait_until="load")
+            page.wait_for_function("() => !!window.__pz", timeout=20000)
+
             print("── Console ──")
             noise = [e for e in errs if "favicon" not in e.lower()]
             check("0 console / page error", not noise, str(noise[:3]))

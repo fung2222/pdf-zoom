@@ -419,3 +419,12 @@ body.hide-chrome #top > *, body.hide-chrome #bottom > * { pointer-events: none; 
   letter-spacing: .02em;
   pointer-events: none;
 }
+
+/* footer: privacy link */
+.home-foot { padding: 22px 0 calc(26px + var(--safe-b)); text-align: center; }
+.home-foot a {
+  color: var(--fg); opacity: .68; font-size: 13px; text-decoration: none;
+  display: inline-flex; align-items: center; justify-content: center;
+  min-height: 44px; padding: 0 14px;
+}
+.home-foot a:hover { opacity: 1; }

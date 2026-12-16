@@ -40,7 +40,8 @@ Web／PWA 同 v1.6.5 APK 已同步；APK 係 debug-signed 測試 build。單擊�
 
 - PDF、最近開啟、收藏、首頁縮圖只存在用戶裝置
 - 無帳戶、無分析、無雲端同步
-- Android 版如保留 AdMob，需按正式設定更新私隱聲明；首版建議先移除廣告
+- Android 版（v1.6.5）無廣告、無網絡權限、不收集資料
+- 正式私隱政策網頁：<https://fung2222.github.io/pdf-zoom/privacy.html>
 
 ## 目錄
 

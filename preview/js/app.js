@@ -2,7 +2,7 @@ import { openDocument, warmup, engineStats, usingNative, releaseTextEngine } fro
 
 // Replaced with the commit sha when a build is published, so the phone can
 // show which code it is actually running.
-const BUILD = 'v56';
+const BUILD = 'v57';
 
 const stage = document.getElementById('stage');
 const canvas = document.getElementById('view');   // retired: kept only as an anchor element
@@ -76,6 +76,7 @@ const I18N = {
     'install.installed': '已加入主畫面',
     'install.apk': '下載 APK v1.6.5',
     'install.help': '書籤／主畫面教學',
+    'privacy.link': '私隱政策',
     'install.note': 'PWA 離線可用；APK 就係獨立 Android App，兩者可以同時保留。',
     'tab.recent': '最近開啟',
     'tab.favorites': '收藏',
@@ -156,6 +157,7 @@ const I18N = {
     'install.installed': 'On home screen',
     'install.apk': 'Download APK v1.6.5',
     'install.help': 'Bookmark / home screen guide',
+    'privacy.link': 'Privacy Policy',
     'install.note': 'The PWA works offline; the APK is a standalone Android app — you can keep both.',
     'tab.recent': 'Recent',
     'tab.favorites': 'Favorites',

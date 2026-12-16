@@ -15,6 +15,7 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FILES = [
     "index.html",
+    "privacy.html",
     "css/app.css",
     "js/app.js",
     "js/render-engine.js",
