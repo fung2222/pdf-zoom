@@ -7,15 +7,15 @@ plugins {
 
 android {
     namespace = "com.fung2222.pdfzoom"
-    compileSdk = 34
+    compileSdk = 36
     buildToolsVersion = "36.0.0"
 
     defaultConfig {
         applicationId = "com.fung2222.pdfzoom"
         minSdk = 24
-        targetSdk = 34
-        versionCode = 13
-        versionName = "1.6.5"
+        targetSdk = 36
+        versionCode = 14
+        versionName = "1.6.6"
     }
 
     signingConfigs {
