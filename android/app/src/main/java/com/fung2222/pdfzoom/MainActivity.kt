@@ -15,23 +15,12 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.webkit.WebViewAssetLoader
 import androidx.webkit.WebViewClientCompat
-import com.google.android.gms.ads.AdError
-import com.google.android.gms.ads.AdListener
-import com.google.android.gms.ads.AdRequest
-import com.google.android.gms.ads.AdView
-import com.google.android.gms.ads.LoadAdError
-import com.google.android.gms.ads.MobileAds
-import com.google.android.ump.ConsentInformation
-import com.google.android.ump.ConsentRequestParameters
-import com.google.android.ump.UserMessagingPlatform
 import java.util.concurrent.Executors
 
 class MainActivity : AppCompatActivity() {
 
     private lateinit var webView: WebView
     private lateinit var bridge: PdfBridge
-    private lateinit var banner: AdView
-    private lateinit var consentInformation: ConsentInformation
 
     private var fileCallback: ValueCallback<Array<Uri>>? = null
     private var destroyed = false
@@ -52,7 +41,6 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
-        banner = findViewById(R.id.adView)
         webView = findViewById(R.id.webview)
         bridge = PdfBridge(this)
 
@@ -130,47 +118,6 @@ class MainActivity : AppCompatActivity() {
 
         webView.loadUrl("https://appassets.androidplatform.net/assets/web/index.html")
         captureIncoming(intent)
-        requestConsentThenStartAds()
-    }
-
-    /**
-     * Google requires a consent dialog for EEA/UK users before serving ads.
-     * The SDK shows it only when needed; elsewhere this is a no-op.
-     */
-    private fun requestConsentThenStartAds() {
-        consentInformation = UserMessagingPlatform.getConsentInformation(this)
-        val params = ConsentRequestParameters.Builder()
-            .setTagForUnderAgeOfConsent(false)
-            .build()
-
-        consentInformation.requestConsentInfoUpdate(
-            this,
-            params,
-            {
-                UserMessagingPlatform.loadAndShowConsentFormIfRequired(this) { formError ->
-                    if (formError != null) {
-                        Log.w(TAG, "consent form: ${formError.message}")
-                    }
-                    if (formError == null && consentInformation.canRequestAds()) startAds()
-                }
-            },
-            { /* consent info failed: stay ad-free rather than break the reader */ }
-        )
-    }
-
-    private fun startAds() {
-        MobileAds.initialize(this) {
-            banner.adListener = object : AdListener() {
-                override fun onAdFailedToLoad(error: LoadAdError) {
-                    banner.visibility = android.view.View.GONE
-                }
-
-                override fun onAdLoaded() {
-                    banner.visibility = android.view.View.VISIBLE
-                }
-            }
-            banner.loadAd(AdRequest.Builder().build())
-        }
     }
 
     // ---------- files opened from another app ----------
@@ -234,7 +181,6 @@ class MainActivity : AppCompatActivity() {
         destroyed = true
         fileCallback?.onReceiveValue(null)
         fileCallback = null
-        banner.destroy()
         try {
             webView.stopLoading()
             webView.loadUrl("about:blank")

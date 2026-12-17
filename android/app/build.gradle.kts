@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -23,10 +25,24 @@ android {
             keyAlias = "androiddebugkey"
             keyPassword = "android"
         }
+        create("release") {
+            // Upload key lives outside the repo; see android/keystore.properties (gitignored)
+            val ksFile = rootProject.file("keystore.properties")
+            if (ksFile.exists()) {
+                val ks = Properties()
+                ksFile.inputStream().use { ks.load(it) }
+                storeFile = file(ks.getProperty("storeFile"))
+                storePassword = ks.getProperty("storePassword")
+                keyAlias = ks.getProperty("keyAlias")
+                keyPassword = ks.getProperty("keyPassword")
+            }
+        }
     }
     buildTypes {
         release {
-            isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("release")
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }
@@ -42,10 +58,6 @@ dependencies {
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("androidx.webkit:webkit:1.11.0")
     implementation("androidx.activity:activity-ktx:1.9.2")
-
-    // Google AdMob (banner) + the consent SDK Play requires for EEA users
-    implementation("com.google.android.gms:play-services-ads:23.3.0")
-    implementation("com.google.android.ump:user-messaging-platform:3.0.0")
 }
 
 // The web app lives at the repository root; the shell serves it from assets so
@@ -55,6 +67,7 @@ val syncWebAssets by tasks.registering(Copy::class) {
     from(webRoot) {
         include(
             "index.html",
+            "privacy.html",
             "manifest.webmanifest",
             "sw.js",
             "css/**",

@@ -158,6 +158,14 @@ PdfBridge.kt
 3. `sw.js` bump `pdf-zoom-v54`、`preview-54`；APK 下載掣（root＋preview＋中英字表）改指 v1.6.4。
 4. 重建 v1.6.4 (12) APK：manual pipeline（Java 源碼喺 `android/manual-build/src/`，證書同之前一致可覆蓋安裝），**未真機測試**。
 
+### 2026-12-17：Play 上架（無廣告 gradle 版＋upload key＋AAB）
+
+- `android/app`（gradle）已清走 AdMob／UMP：build.gradle.kts 移除 ads/ump 依賴、AndroidManifest 移除 INTERNET／AD_ID／ACCESS_NETWORK_STATE 權限＋AdMob meta-data、layout 移除 AdView、MainActivity.kt 移除廣告／同意書程式碼；`proguard-rules.pro` 新增（keep @JavascriptInterface）；`res/mipmap-xxxhdpi/ic_launcher-playstore.png` 重複檔刪除（連字號檔名令 gradle 失敗；Play 512 icon 仍在 `app/src/main/ic_launcher-playstore.png`）。
+- release build 開啟 `isMinifyEnabled`／`isShrinkResources`；release signing 讀 `android/keystore.properties`（gitignore；實際檔在 `/opt/data/backups/pdf-zoom-uploadkey-20261217/`）。
+- 新 upload key：`/opt/data/backups/pdf-zoom-uploadkey-20261217/pdfzoom-upload.jks`（alias `pdfzoom-upload`，密碼同資料夾 `password.txt`，chmod 600）。Play App Signing 用。
+- 第一次 AAB：`release/快圖PDF-v1.6.5.aab`（3.1MB，versionCode 13 / 1.6.5，無 ad 權限，內含 privacy.html）。
+- 工具鏈：JDK `/opt/data/tools/jdk-17.0.21.1+2`、Android SDK `/opt/data/tools/android-sdk`（platform 34、build-tools 36.0.0）；build 指令 `cd android && ./gradlew :app:bundleRelease`（要 `local.properties` sdk.dir）。
+
 ### v56–v57（首頁重複修正＋私隱政策正式頁）
 
 1. v56：修 `renderHome()` 重疊（`applyLang` 同啟動流程並行呼叫）→ 首頁空狀態／檔案卡唔再重複；`tools/ui-test.py` 加守門斷言。
