@@ -1,4 +1,4 @@
-# 快圖PDF — 架構素描（2026-12-14 實測版）
+# 快圖PDF — 架構素描（2026-12-14 實測版；2026-12-18 更新部署段）
 
 > 呢份係「現況快照」，唔係計劃書。所有數字都係今日喺 live 站跑出嚟。
 > 舊文件 `HANDOVER.md`（2026-12-11）有部分已過時，見第 9 節。
@@ -136,12 +136,12 @@ PdfBridge.kt (252 行)
 
 ## 7. 部署
 
-- 純靜態，GitHub Pages 由 `main` 根目錄 serve；冇 build step、冇 CI、冇 ship 閘。
+- 純靜態，GitHub Pages 由 `main` 根目錄 serve；冇 build step。
+- **出貨用 `sh tools/ship.sh "訊息"`**：快閘（`tools/check.sh`）→ 真 Chromium（`tools/ui-test.py`）→ commit → push → live md5 對比。唯一 push 途徑。
 - 改 `index.html`／`css/app.css`／`js/app.js` 後要：
   1. bump `sw.js` 嘅 `const V`
-  2. 同步 `preview/`（人手複製，preview 自己 bump SW）
-  3. push `main` → 等 Pages
-- 冇 `package.json`、冇測試 runner、冇 lint 設定。
+  2. 同步 `preview/`（`tools/sync-preview.py`，preview 自己 bump SW）
+  3. `sh tools/ship.sh`
 
 ---
 
@@ -162,9 +162,7 @@ PdfBridge.kt (252 行)
 
 | 級別 | 問題 | 影響 |
 |---|---|---|
-| **高** | 冇任何自動測試／出貨閘 | 改任何嘢都可能靜靜壞掉（同 hk-mbti 11 套閘相反） |
 | **高** | `preview/` 同 root 已經 drift | preview 嘅 `app.js`／`index.html`／`css`／`pdfium-engine.js` 同 root 唔同（仍然叫舊名「快圖 PDF 閱讀器」、版本顯示喺舊 `#buildInfo`） |
-| 中 | `HANDOVER.md` 過時 | 寫「v55 未部署」但實際已上線；preview 寫 54 實際 55；會誤導下一個接手 |
 | 中 | 28 個 remote branch，其中 20 個有未合併入 main 嘅 commit | 難知邊個係實驗、邊個有未落地嘅嘢 |
 | 中 | Kotlin 版 vs Java port 兩份 source | 改一邊唔改另一邊，APK 同 source 會唔一致 |
 | 低 | CSS 有死規則 | `.build-info` 定義兩次（第二個係 fixed 版本），但首頁已冇 `#buildInfo` element；`#view` 已 retired 仍有白底／陰影 |
