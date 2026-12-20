@@ -1,4 +1,4 @@
-# 快圖PDF — HANDOVER（2026-12-18）
+# 快圖PDF — HANDOVER（2026-12-18；2026-12-20 更新）
 
 > 唯一現行交接文件。另一個 AI／工程師睇呢份就可以接手，唔使翻舊對話。
 > Repo：`https://github.com/fung2222/pdf-zoom`（`main`）｜Live：`https://fung2222.github.io/pdf-zoom/`｜Preview：`/preview/`
@@ -43,7 +43,7 @@ index.html  privacy.html  manifest.webmanifest  sw.js
 js/  css/  icons/  vendor/  preview/
 android/            # Gradle（app/build.gradle.kts：versionCode L17 / versionName L18）
   manual-build/src/ # Java PdfRenderer bridge（實際 build 用）
-release/            # 快圖PDF-v1.6.5.apk（舊）／快圖PDF-v1.6.6.aab（最新）
+release/            # 快圖PDF-v1.6.6.aab（最新；舊 1.6.5 APK 已刪）
 store-listing/      # 短／長描述中英、feature-graphic.png、screenshots/、whats-new.txt、data-safety.md、content-rating.md、privacy-url.txt
 tools/              # ship.sh（唯一 push 途徑）、check.sh、ui-test.py、sync-preview.py、fixtures/
 docs/ARCHITECTURE.md
@@ -84,6 +84,7 @@ sh tools/ship.sh "commit 訊息"   # 要喺 main、有改動
 | 5. 上架後才做（Roy 決定）：PDFium WASM 圖層模式、file picker direct stream（P1 效能）、廣告評估（首版唔加） | 待做 |
 
 - Opt-in：https://play.google.com/apps/testing/com.fung2222.pdfzoom
+- 同一批 12 位測試員可以同時測埋 **UAP 機密資料庫**（`com.fung2222.uapintel`）—— 每人用同一個 Gmail 分別按兩條 opt-in 連結；兩邊都要安裝 app。
 - 商店：https://play.google.com/store/apps/details?id=com.fung2222.pdfzoom
 - **12×14 日期間：唔准改封測設定、唔准撳 Exit Pack、唔准 bump 版本／出新 build**（除非 Roy 明確叫）。
 
