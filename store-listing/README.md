@@ -1,7 +1,7 @@
 # 快圖PDF · Google Play 上架素材
 
 > 用途：將本文案直接複製到 Play Console。
-> 狀態：2026-12-16 製作，**未提交 Play Console**。
+> 狀態：2026-12-16 製作；**2026-12-18 已上載並發布封閉測試**（1.6.6 / 14）。英文稿未上 Play。
 > 語言：zh-HK 為主，另備 English (US) 版本。
 
 ## 檔案索引
@@ -31,7 +31,7 @@
 | `screenshots/04-home.png` | 1170×2079 · 首頁最近開啟（黑夜） |
 | `screenshots/05-light.png` | 1170×2079 · 首頁（日光） |
 
-截圖係真瀏覽器（390×693 @3x）由 app 本身擷取；首頁兩張隱藏咗「安裝 App／下載 APK」卡，因為 APK 內置版本本身就係隱藏（模擬 Android 版實際畫面）。示範 PDF 係虛構測試圖則。
+截圖係真瀏覽器（390×693 @3x）由 app 本身擷取；首頁兩張隱藏咗「安裝 App」卡（模擬 Android 版實際畫面）。示範 PDF 係虛構測試圖則。（2026-12-31 起網頁已冇 APK 下載連結。）
 
 ## 上架設定
 
@@ -45,7 +45,7 @@
 
 ## 次序
 
-1. 上載 AAB（見 GOOGLE-PLAY-HANDOFF.md）
+1. 上載 AAB（見 `../HANDOVER.md` 第 4、6 節）
 2. 商店資訊：貼 `app-name.txt`、`short-desc.txt`、`full-desc-play.txt`
 3. 上載 `feature-graphic.png`、`screenshots/01`–`05`
 4. Content rating 跟 `content-rating.md`

@@ -10,7 +10,7 @@ bad()  { printf '  \033[31m✗\033[0m %s\n' "$1"; FAIL=1; }
 head_() { printf '\n%s\n' "── $1 ──"; }
 
 head_ "JS 語法"
-for f in js/app.js js/render-engine.js js/pdfium-engine.js sw.js preview/sw.js; do
+for f in js/app.js js/render-engine.js js/pdfium-engine.js sw.js; do
   if [ ! -f "$f" ]; then
     bad "缺少 $f"
   elif node --check "$f" >/dev/null 2>&1; then
@@ -27,18 +27,13 @@ for f in index.html css/app.css manifest.webmanifest \
          vendor/pdfium/pdfium.js vendor/pdfium/pdfium.wasm; do
   if [ -s "$f" ]; then ok "$f"; else bad "缺少或空：$f"; fi
 done
-for d in vendor/cmaps vendor/standard_fonts; do
-  if [ -d "$d" ]; then ok "$d/"; else bad "缺少 $d/"; fi
-done
 
 head_ "版本一致"
 BUILD=$(sed -n "s/^const BUILD = 'v\([0-9]*\)';.*/\1/p" js/app.js | head -1)
 SWV=$(sed -n "s/^const V = 'pdf-zoom-v\([0-9]*\)';.*/\1/p" sw.js | head -1)
-PSWV=$(sed -n "s/^const V = 'pdf-zoom-preview-\([0-9]*\)';.*/\1/p" preview/sw.js | head -1)
 
 [ -n "$BUILD" ] && ok "app.js BUILD = v$BUILD" || bad "app.js 搵唔到 const BUILD"
 [ -n "$SWV" ]   && ok "sw.js 快取 = v$SWV"     || bad "sw.js 搵唔到 const V"
-[ -n "$PSWV" ]  && ok "preview 快取 = v$PSWV"  || bad "preview/sw.js 搵唔到 const V"
 
 if [ -n "$BUILD" ] && [ -n "$SWV" ]; then
   if [ "$BUILD" = "$SWV" ]; then
@@ -47,17 +42,12 @@ if [ -n "$BUILD" ] && [ -n "$SWV" ]; then
     bad "BUILD(v$BUILD) ≠ SW(v$SWV) — 改動要一齊 bump"
   fi
 fi
-if [ -n "$PSWV" ] && [ -n "$SWV" ] && [ "$PSWV" != "$SWV" ]; then
-  bad "preview 快取(v$PSWV) ≠ 正式(v$SWV) — preview 未同步"
-fi
 
 head_ "禁字（emoji）"
 if python3 - <<'PY'
 import glob, re, sys
 files = ['index.html', 'css/app.css', 'manifest.webmanifest']
 files += sorted(glob.glob('js/*.js'))
-files += ['preview/index.html', 'preview/css/app.css']
-files += sorted(glob.glob('preview/js/*.js'))
 pat = re.compile('[\U0001F000-\U0001FAFF\uFE0F\u2705\u274C\u2757\u2753\u2B50\u2B55]')
 hits = []
 for f in files:
@@ -89,37 +79,6 @@ if grep -q "id=\"file\"" index.html || grep -q "id='file'" index.html; then
 else
   bad "index.html 冇 #file 輸入"
 fi
-
-head_ "preview 同步"
-if python3 - <<'PYEOF'
-import importlib.util, sys
-spec = importlib.util.spec_from_file_location('sp', 'tools/sync-preview.py')
-m = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(m)
-bad = []
-for name in m.FILES:
-    try:
-        want = m.transform(name, open(name, encoding='utf-8').read())
-        have = open('preview/' + name, encoding='utf-8').read()
-    except OSError as e:
-        bad.append(f'{name}: {e}')
-        continue
-    if want != have:
-        bad.append(name)
-if bad:
-    print('\n'.join(bad))
-    sys.exit(1)
-PYEOF
-then
-  ok "preview 內容同 root 一致（已計路徑差異）"
-else
-  bad "preview 同 root 唔同步 — 跑 python3 tools/sync-preview.py"
-fi
-
-head_ "preview 完整"
-for f in index.html css/app.css js/app.js js/render-engine.js js/pdfium-engine.js sw.js manifest.webmanifest; do
-  if [ -s "preview/$f" ]; then ok "preview/$f"; else bad "缺少 preview/$f"; fi
-done
 
 if [ "$FAIL" -eq 0 ]; then
   printf '\n\033[32m全部通過\033[0m\n'

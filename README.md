@@ -1,13 +1,10 @@
 # 快圖 PDF 閱讀器
 
-專為大型 PDF、地盤圖則同掃描圖而設嘅輕量閱讀器。目標係 **精簡、快速、穩定、小巧**：開檔快、放大清晰、平移跟手、容易搵圖內文字／座標。
+專為大型 PDF、地盤圖則同掃描圖而設嘅輕量閱讀器：**精簡、快速、穩定、小巧**。
 
 - Web／PWA：<https://fung2222.github.io/pdf-zoom/>
-- Preview：<https://fung2222.github.io/pdf-zoom/preview/>
 - Repo：<https://github.com/fung2222/pdf-zoom>
-
-> 目前本地工作樹係 Web `v55`；已有 v1.6.5 (13) 測試 APK `release/快圖PDF-v1.6.5.apk`（app 已改名「快圖PDF」、無框「PDF」icon、無廣告、debug-signed，未真機測試；v1.6 已通過真機驗收）。  
-> 舊 v1.5 至 v1.6.3 APK 留作對照，唔好再分發。
+- Android App（Google Play 封閉測試中）：<https://play.google.com/store/apps/details?id=com.fung2222.pdfzoom>
 
 ## 功能
 
@@ -16,9 +13,9 @@
 - 圖內文字尋找＋highlight
 - 最近開啟、收藏、首頁即時預覽
 - PWA 安裝、加入主畫面、離線可用
-- Android App 內用原生 `PdfRenderer` 光柵化 PDF
+- Android App 用原生 `PdfRenderer` 光柵化 PDF
 
-## 為何快
+## 點解快
 
 | 場景 | PDF.js 舊版 | 而家 |
 |---|---:|---:|
@@ -31,36 +28,34 @@
 - Android：`PdfRenderer` 原生引擎，經 WebView bridge 畫 tile
 - 固定 1024px 分塊＋LRU cache；低清先頂住，高清漸進補上
 
-## Icon
-
-v54 icon 係直接由用戶原圖描邊嘅黑白「PDF」字（黑底、無框、字置中）。首頁左上角 icon＋app 名，右上角 `⋯` 菜單收埋明亮／中英文切換（預設中文）。單擊隱藏全部掣、雙擊逐級放大到 10000%。  
-Web／PWA 同 v1.6.5 APK 已同步；APK 係 debug-signed 測試 build。單擊隱藏全部掣、雙擊逐級放大到 10000%。版號已收入右上角 `⋯` 設定菜單，最近開啟日期時間靠左對齊。
-
 ## 私隱
 
 - PDF、最近開啟、收藏、首頁縮圖只存在用戶裝置
 - 無帳戶、無分析、無雲端同步
-- Android 版（v1.6.5）無廣告、無網絡權限、不收集資料
-- 正式私隱政策網頁：<https://fung2222.github.io/pdf-zoom/privacy.html>
+- Android 版無廣告、無網絡權限、不收集資料
+- 私隱政策：<https://fung2222.github.io/pdf-zoom/privacy.html>
 
 ## 目錄
 
 ```text
 index.html / css / js / sw.js       Web App
 icons/                              Web icon
-preview/                            Preview 版
-release/                            畀網頁直接下載 APK
-android/                            Android WebView shell
+vendor/pdfium/                      PDFium WASM 引擎
+android/                            Android WebView 外殼（Gradle／Kotlin）
+release/                            最新 AAB（Play 上載用）
+store-listing/                      Play 商店文案同素材
+tools/                              出貨閘（ship.sh／check.sh／ui-test.py）
 ```
 
 ## 文件
 
-- [HANDOVER.md](HANDOVER.md)：工程交接、架構、最近版本、下一步
-- [GOOGLE-PLAY-HANDOFF.md](GOOGLE-PLAY-HANDOFF.md)：Google Play 上架流程
-- [PRIVACY.md](PRIVACY.md)：私隱政策草稿／正式頁基礎
+- [HANDOVER.md](HANDOVER.md)：唯一現行交接文件（現況、建置、Play 狀態、紅線）
+- [PRIVACY.md](PRIVACY.md)：私隱政策文字
+- [android/README.md](android/README.md)：Android 外殼
+- [store-listing/README.md](store-listing/README.md)：Play 商店素材索引
 
 ## 開發提醒
 
-- 改 web 檔案必須 bump `sw.js` cache version
-- 每次同步 `preview/`
-- 改 Android icon 後要重新 build 先有新 APK
+- 改 web 檔案要 bump `js/app.js` `BUILD` 同 `sw.js` `V`（一致）
+- 出貨只准 `sh tools/ship.sh "msg"`（快閘＋真瀏覽器＋live md5）
+- Web 版同 Android 版共用同一套 UI；Android build 會自動複製 root web assets

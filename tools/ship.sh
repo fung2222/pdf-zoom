@@ -76,7 +76,7 @@ git push origin main || { echo "✗ Push 失敗（commit 已留喺本地）"; ex
 
 echo
 echo "── 等 GitHub Pages（最多 5 分鐘）──"
-FILES="index.html js/app.js sw.js css/app.css preview/js/app.js preview/sw.js preview/css/app.css"
+FILES="index.html js/app.js sw.js css/app.css"
 MISMATCH=""
 for i in $(seq 1 20); do
   MISMATCH=""

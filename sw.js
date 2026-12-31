@@ -1,4 +1,4 @@
-const V = 'pdf-zoom-v57';
+const V = 'pdf-zoom-v58';
 const SHELL = [
   './',
   'index.html',
@@ -71,20 +71,6 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // cMap / font assets: cache-first
-  if (url.pathname.includes('/vendor/cmaps/') || url.pathname.includes('/vendor/standard_fonts/')) {
-    event.respondWith((async () => {
-      const hit = await caches.match(event.request);
-      if (hit) return hit;
-      const res = await fetch(event.request);
-      if (res.ok) {
-        const c = await caches.open(V);
-        c.put(event.request, res.clone());
-      }
-      return res;
-    })());
-    return;
-  }
 
   // app shell: network-first so updates land, offline falls back to cache
   event.respondWith((async () => {
